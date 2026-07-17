@@ -536,8 +536,9 @@ box-shadow:0 8px 24px rgba(15,23,40,.28);max-width:420px}
         <b>교체</b>(기본) = 같은 공정/자재의 기존 데이터를 <b>버리고</b> 새로 넣습니다. Daily Report처럼
         <b>누적 시트를 통째로 복사</b>할 때 쓰세요 — 중복이 안 생깁니다.
         <b>추가</b> = 기존에 덧붙입니다(신규 기간만 복사한 경우). 어느 쪽이든 <b>완전히 같은 행은 자동 제거</b>됩니다.<br>
-        <b style="color:var(--accent)">💡 한 줄만 붙여넣기</b> — 제목 줄까지 포함해서 <b>한 번</b> 넣으면 그 공정의 열 구조를 기억합니다.
-        그다음부터는 엑셀에서 <b>데이터 줄만 복사해서 붙여넣어도</b> 자동 인식돼요(항상 추가됨).</div>
+        <b style="color:var(--accent)">💡 한 줄만 붙여넣기</b> — <b>FRONT 공정은 열 구조가 이미 내장</b>되어 있어, 엑셀에서
+        <b>데이터 줄만 복사해 붙여넣어도</b> 바로 인식됩니다(항상 추가). 다른 공정/자재는 <b>처음 한 번만</b> 제목 줄까지
+        포함해 넣으면, 그다음부터 한 줄 붙여넣기가 됩니다.</div>
       <div class="prow">
         <span class="lb">데이터 종류</span>
         <select id="pKind"><option value="PQC">PQC 공정 (Daily Report)</option>
@@ -1793,7 +1794,7 @@ function defectCols(g,hi,start,dataStart){
     if(!name) continue;
     const nl=name.toLowerCase();
     if(BLOCK.has(nl)) continue;
-    if(nl.includes('rate')||nl.includes('ppm')||name.includes('#')||name.includes('%')) continue;
+    if(/\brate\b/.test(nl)||nl.includes('ppm')||name.includes('#')||name.includes('%')) continue;
     if(nl.includes("q'ty")||nl.includes('qty pass')) continue;
     out[j]=name;
   }
@@ -1856,6 +1857,10 @@ function grpOf(file,sheet){
 /* ══ 레이아웃 기억: 헤더 없이 "데이터 한 줄"만 붙여넣어도 인식되게 ══ */
 let LAYOUT={};
 try{ LAYOUT=JSON.parse(localStorage.getItem('bmes_layout')||'{}') }catch(e){ LAYOUT={} }
+/* 미리 내장한 열 구조 — 첫 사용부터 헤더 없이 "한 줄"만 붙여넣어도 인식됨.
+   헤더 포함으로 다시 넣으면 그때 값으로 자동 갱신됨. */
+const SEED_LAYOUT=JSON.parse(`{"PQC|FRONT":{"m":{"date":4,"shift":6,"line":7,"model":8,"inp":9,"ng":11,"side":13},"dcs":{"18":"SW Version Fail","19":"TSP","20":"HW","21":"Touch_Interrupt Check","22":"CMD","23":"FUEL GAUGE","24":"Get Hederlmfo","25":"HEADER","26":"Booting NG","27":"MIC1 GAIN","28":"MIC2 GAIN","29":"Touch_Interrupt Check","30":"Touch","31":"Force ABS","32":"TSP Fail","33":"HEADER","34":"CMD","35":"Idle Currrent","36":"HW","37":"NG WPT","38":"Xước Front (Front Scratch)","39":"Đâm, sứt, mẻ front(Front chipping )","40":"Mụn, dị vật front(Front lumpy)","41":"Loang, nhăn, FRONT( Front Staining)","42":"Bong sơn front ( Front coating separate)","43":"Nứt F Front Crack coating","44":"Lồi, lõm,phồng front ( Front concave)","45":"Lẹm ,hằn front(front deform)","46":"Chấm trắng front (White dot)","47":"Chấm đen front(Black dot)","48":"Biến dạng F front Damage","49":"Xước pogo( Pogo scratch)","50":"Đâm, sứt, mẻ pogo (Pogo chipping ,damage)","51":"pogo staining , dirty pogo) ,Loang, bẩn pogo","52":"GAP POGO/Front","53":"STEP POGO/Front","54":"kênh pogo pin","55":"Deco stem Different color (khác màu )","56":"Deco stem cocaver (hằn )","57":"deco stem Burr (bavia)","58":"Scratch Deco Stem (xước)","59":"Chipping deco stem Đâm, sứt, mẻ","60":"DamageBiến dạng deco stem","61":"Loang, nhăn, bẩn deco stem","62":"Bong sơn deco stem","63":"Chấm trắng deco stem","64":"Chấm đen deco stem","65":"Biến dạng deco stem","66":"Front/Deco Stem Gap","67":"Front/Deco Stem STEP","68":"OTHER","69":"Scratch - Xước","70":"Scratch - Xước Pogo","71":"Damage - SỨT ĐÂM","72":"Damage - tổn thương connecttor","73":"Deform front","74":"KÊNH, GÃY,TỔN THƯƠNG Bracket","75":"NG keo tràn , đứt đoạn"}}}`);
+for(const k in SEED_LAYOUT){ if(!LAYOUT[k]) LAYOUT[k]=SEED_LAYOUT[k]; }
 function saveLayout(kind,sub,lay){ try{ LAYOUT[kind+'|'+sub]={m:lay.m,dcs:lay.dcs||null};
   localStorage.setItem('bmes_layout',JSON.stringify(LAYOUT)) }catch(e){} }
 function loadLayout(kind,sub){ return LAYOUT[kind+'|'+sub]||null }
@@ -1983,7 +1988,7 @@ function parseIQC(wb,sink,override){
     for(let j=m.ng+2;j<H2.length;j++){
       const n=H2[j]; if(!n) continue;
       const nl=n.toLowerCase();
-      if(nl.includes('rate')||nl.includes('ppm')||n.includes('#')||nl.includes("q'ty")||nl.includes('qty pass')) continue;
+      if(/\brate\b/.test(nl)||nl.includes('ppm')||n.includes('#')||nl.includes("q'ty")||nl.includes('qty pass')) continue;
       dcs[j]=n;
     }
     let dataStart=hi+1; while(dataStart<g.length && !toDate((g[dataStart]||[])[m.date])) dataStart++;
