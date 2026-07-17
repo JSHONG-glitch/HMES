@@ -535,7 +535,9 @@ box-shadow:0 8px 24px rgba(15,23,40,.28);max-width:420px}
         12월 다음에 1월이 나오면 연도는 <b>자동으로 넘어갑니다</b>.<br>
         <b>교체</b>(기본) = 같은 공정/자재의 기존 데이터를 <b>버리고</b> 새로 넣습니다. Daily Report처럼
         <b>누적 시트를 통째로 복사</b>할 때 쓰세요 — 중복이 안 생깁니다.
-        <b>추가</b> = 기존에 덧붙입니다(신규 기간만 복사한 경우). 어느 쪽이든 <b>완전히 같은 행은 자동 제거</b>됩니다.</div>
+        <b>추가</b> = 기존에 덧붙입니다(신규 기간만 복사한 경우). 어느 쪽이든 <b>완전히 같은 행은 자동 제거</b>됩니다.<br>
+        <b style="color:var(--accent)">💡 한 줄만 붙여넣기</b> — 제목 줄까지 포함해서 <b>한 번</b> 넣으면 그 공정의 열 구조를 기억합니다.
+        그다음부터는 엑셀에서 <b>데이터 줄만 복사해서 붙여넣어도</b> 자동 인식돼요(항상 추가됨).</div>
       <div class="prow">
         <span class="lb">데이터 종류</span>
         <select id="pKind"><option value="PQC">PQC 공정 (Daily Report)</option>
@@ -1777,18 +1779,22 @@ function findHdr(g,pred,maxR=16){
   }
   return -1;
 }
-function defectCols(g,hi,start){
+function defectCols(g,hi,start,dataStart){
   const out={};
-  const w=Math.max(...[0,1,2].map(k=>(g[hi+k]||[]).length));
+  const end=dataStart||hi+3;                       /* 헤더 밴드: 라벨 다음줄 ~ 첫 데이터 직전 */
+  let w=start; for(let k=hi+1;k<end;k++){const L=(g[k]||[]).length; if(L>w)w=L;}
   for(let j=start;j<w;j++){
     let name='';
-    for(const k of [1,2]){ const v=NORM((g[hi+k]||[])[j]); if(v){name=v;break} }
+    for(let k=hi+1;k<end;k++){                      /* 아래로 스캔 → 가장 아래 글자행 = 진짜 불량 이름 */
+      const v=NORM((g[k]||[])[j]); if(!v) continue;
+      if(/^[\d.,\-#/!%]+$/.test(v)) continue;        /* 합계행 숫자는 건너뜀 */
+      name=v;
+    }
     if(!name) continue;
     const nl=name.toLowerCase();
     if(BLOCK.has(nl)) continue;
     if(nl.includes('rate')||nl.includes('ppm')||name.includes('#')||name.includes('%')) continue;
     if(nl.includes("q'ty")||nl.includes('qty pass')) continue;
-    if(/^[\d.,\-#/!]+$/.test(name)) continue;
     out[j]=name;
   }
   return out;
@@ -1846,6 +1852,80 @@ function grpOf(file,sheet){
   if(f.includes('PACKING')) return 'PACKING';
   return null;
 }
+
+/* ══ 레이아웃 기억: 헤더 없이 "데이터 한 줄"만 붙여넣어도 인식되게 ══ */
+let LAYOUT={};
+try{ LAYOUT=JSON.parse(localStorage.getItem('bmes_layout')||'{}') }catch(e){ LAYOUT={} }
+function saveLayout(kind,sub,lay){ try{ LAYOUT[kind+'|'+sub]={m:lay.m,dcs:lay.dcs||null};
+  localStorage.setItem('bmes_layout',JSON.stringify(LAYOUT)) }catch(e){} }
+function loadLayout(kind,sub){ return LAYOUT[kind+'|'+sub]||null }
+
+/* 한 행(row) → 레코드. parsePQC 본문과 헤더없는 붙여넣기가 공유 */
+function pqcRec(row,m,dcs,grp){
+  const d=toDate(row[m.date]); if(!d) return null;
+  let inp=numOf(row[m.inp]), ng=m.ng!=null?numOf(row[m.ng]):0;
+  const ln0=NORM(row[m.line]).toUpperCase().replace(/\s/g,'');
+  const mm=/^EB-?0?(\d+)([AB])$/.exec(ln0); if(!mm) return null;
+  const line='EB-'+String(+mm[1]).padStart(2,'0');
+  const shift=mm[2]==='A'?'DAY':'NIGHT';
+  const ms=NORM(row[m.model]).toUpperCase();
+  const cm=/([ZF][A-Z]{2})[A-Z]{0,3}/.exec(ms);
+  let color=cm?cm[1]:'ETC'; if(!['ZKA','ZWA','ZDA'].includes(color)) color='ETC';
+  let side=m.side!=null?NORM(row[m.side]).toUpperCase().slice(0,1):'';
+  if(!/^[LR]$/.test(side)){ const sm=/\b([LR])\b/.exec(ms); side=sm?sm[1]:'-'; }
+  const defs={}; let dsum=0;
+  for(const j in dcs){ const v=numOf(row[j]);
+    if(v>0&&v<1e5&&v===Math.floor(v)){ defs[dcs[j]]=(defs[dcs[j]]||0)+v; dsum+=v } }
+  if(ng<=0&&dsum>0) ng=dsum;
+  if(inp<=0&&ng<=0) return null;
+  return {dt:d2s(d),grp,line,shift,color,side,inp:Math.round(inp),ng:Math.round(ng),defs};
+}
+function iqcRec(row,m,dcs,part){
+  const d=toDate(row[m.date]); if(!d) return null;
+  const inc=numOf(row[m.inc]), ins=numOf(row[m.ins]);
+  const ngv=m.ngv!=null?numOf(row[m.ngv]):0, ng=numOf(row[m.ng]);
+  if(ins<=0) return null;
+  const code=NORM(row[m.code]).replace(/\s/g,'').toUpperCase();
+  let col=/([A-Z])$/.exec(code); col=col?col[1]:'?';
+  if(!['A','B','C'].includes(col)) col='?';
+  const ven=NORM(row[m.ven])||'-';
+  const sh=NORM(row[m.shift]).toUpperCase().startsWith('N')?'NIGHT':'DAY';
+  const defs={};
+  for(const j in dcs){const v=numOf(row[j]);
+    if(v>0&&v<1e5&&v===Math.floor(v)) defs[dcs[j]]=(defs[dcs[j]]||0)+v}
+  return {dt:d2s(d),part,shift:sh,ven,col,inc:Math.round(inc),ins:Math.round(ins),ngv:Math.round(ngv),ng:Math.round(ng),defs};
+}
+function oqcRec(row,m){
+  const d=toDate(row[m.date]); if(!d) return null;
+  const cls=NORM(row[m.cls]); if(!cls) return null;
+  const smp=numOf(row[m.smp]);
+  const ngD=numOf(row[m.ngD]), ngG=numOf(row[m.ngG]);
+  const ng=ngD>0?ngD:ngG;
+  if(smp<=0&&ng<=0) return null;
+  const sku=NORM(row[m.sku]).toUpperCase();
+  const cm=/R640N?([ZF][A-Z]{2})([A-Z]{3})/.exec(sku);
+  const color=cm?cm[1]:'?', region=cm?cm[2]:(NORM(row[m.buyer])||'-');
+  const res=NORM(row[m.res]).toUpperCase();
+  const defs=[];
+  for(let j=m.d1;j<m.d1+4;j++){const v=NORM(row[j]); if(v) defs.push(v)}
+  return {dt:d2s(d),cls,color:['ZKA','ZWA','ZDA'].includes(color)?color:'?',region,smp:Math.round(smp),ng:Math.round(ng),
+    shift:NORM(row[m.shift]).toUpperCase().startsWith('N')?'NIGHT':'DAY',
+    fail:res.startsWith('F')?1:0,defs};
+}
+/* 헤더 없이 붙여넣은 행들을 저장된 레이아웃으로 해석 */
+function pasteRows(kind,sub,g){
+  const lay=loadLayout(kind,sub); if(!lay) return [];
+  resetYear(); const out=[];
+  for(let i=0;i<g.length;i++){
+    const row=g[i]||[]; let rec=null;
+    if(kind==='PQC') rec=pqcRec(row,lay.m,lay.dcs||{},sub);
+    else if(kind==='IQC') rec=iqcRec(row,lay.m,lay.dcs||{},sub);
+    else rec=oqcRec(row,lay.m);
+    if(rec) out.push(rec);
+  }
+  return out;
+}
+
 function parsePQC(wb,fname,sink,override){
   wb.SheetNames.forEach(sn=>{
     if(!override && !/ng\s*rate|ass'?y|pogo/i.test(sn)) return;
@@ -1865,30 +1945,14 @@ function parsePQC(wb,fname,sink,override){
     });
     if(m.date==null||m.line==null) return;
     if(m.model==null&&m.inp!=null) m.model=m.inp-1;
+    let dataStart=hi+1; while(dataStart<g.length && !toDate((g[dataStart]||[])[m.date])) dataStart++;
     const anchor=(m.side!=null?m.side:(m.ng!=null?m.ng:0));
-    const dcs=defectCols(g,hi,anchor+1);
+    const dcs=defectCols(g,hi,anchor+1,dataStart);
+    saveLayout('PQC',grp,{m,dcs});
     resetYear();
-    for(let i=hi+2;i<g.length;i++){
-      const row=g[i]||[]; const d=toDate(row[m.date]);
-      if(!d) continue;
-      let inp=numOf(row[m.inp]), ng=m.ng!=null?numOf(row[m.ng]):0;
-      const ln0=NORM(row[m.line]).toUpperCase().replace(/\s/g,'');
-      const mm=/^EB-?0?(\d+)([AB])$/.exec(ln0); if(!mm) continue;
-      const line='EB-'+String(+mm[1]).padStart(2,'0');
-      const shift=mm[2]==='A'?'DAY':'NIGHT';
-      const ms=NORM(row[m.model]).toUpperCase();
-      const cm=/([ZF][A-Z]{2})[A-Z]{0,3}/.exec(ms);
-      let color=cm?cm[1]:'ETC';
-      if(!['ZKA','ZWA','ZDA'].includes(color)) color='ETC';
-      let side=m.side!=null?NORM(row[m.side]).toUpperCase().slice(0,1):'';
-      if(!/^[LR]$/.test(side)){ const sm=/\b([LR])\b/.exec(ms); side=sm?sm[1]:'-'; }
-      const defs={};
-      let dsum=0;
-      for(const j in dcs){ const v=numOf(row[j]);
-        if(v>0&&v<1e5&&v===Math.floor(v)){ defs[dcs[j]]=(defs[dcs[j]]||0)+v; dsum+=v } }
-      if(ng<=0&&dsum>0) ng=dsum;
-      if(inp<=0&&ng<=0) continue;
-      sink.push({dt:d2s(d),grp,line,shift,color,side,inp:Math.round(inp),ng:Math.round(ng),defs});
+    for(let i=dataStart;i<g.length;i++){
+      const rec=pqcRec(g[i]||[],m,dcs,grp);
+      if(rec) sink.push(rec);
     }
   });
 }
@@ -1922,22 +1986,12 @@ function parseIQC(wb,sink,override){
       if(nl.includes('rate')||nl.includes('ppm')||n.includes('#')||nl.includes("q'ty")||nl.includes('qty pass')) continue;
       dcs[j]=n;
     }
+    let dataStart=hi+1; while(dataStart<g.length && !toDate((g[dataStart]||[])[m.date])) dataStart++;
+    saveLayout('IQC',part,{m,dcs});
     resetYear();
-    for(let i=hi+2;i<g.length;i++){
-      const row=g[i]||[]; const d=toDate(row[m.date]);
-      if(!d) continue;
-      const inc=numOf(row[m.inc]), ins=numOf(row[m.ins]);
-      const ngv=m.ngv!=null?numOf(row[m.ngv]):0, ng=numOf(row[m.ng]);
-      if(ins<=0) continue;
-      const code=NORM(row[m.code]).replace(/\s/g,'').toUpperCase();
-      let col=/([A-Z])$/.exec(code); col=col?col[1]:'?';
-      if(!['A','B','C'].includes(col)) col='?';
-      const ven=NORM(row[m.ven])||'-';
-      const sh=NORM(row[m.shift]).toUpperCase().startsWith('N')?'NIGHT':'DAY';
-      const defs={};
-      for(const j in dcs){const v=numOf(row[j]);
-        if(v>0&&v<1e5&&v===Math.floor(v)) defs[dcs[j]]=(defs[dcs[j]]||0)+v}
-      sink.push({dt:d2s(d),part,shift:sh,ven,col,inc:Math.round(inc),ins:Math.round(ins),ngv:Math.round(ngv),ng:Math.round(ng),defs});
+    for(let i=dataStart;i<g.length;i++){
+      const rec=iqcRec(g[i]||[],m,dcs,part);
+      if(rec) sink.push(rec);
     }
   });
 }
@@ -1963,24 +2017,11 @@ function parseOQC(wb,sink,override){
     else if(l.includes('불량1'))m.d1=j;
   });
   if(m.cls==null||m.date==null) return;
+  saveLayout('OQC','전체',{m});
   resetYear();
   for(let i=hi+1;i<g.length;i++){
-    const row=g[i]||[]; const d=toDate(row[m.date]);
-    if(!d) continue;
-    const cls=NORM(row[m.cls]); if(!cls) continue;
-    const smp=numOf(row[m.smp]);
-    const ngD=numOf(row[m.ngD]), ngG=numOf(row[m.ngG]);
-    const ng=ngD>0?ngD:ngG;
-    if(smp<=0&&ng<=0) continue;
-    const sku=NORM(row[m.sku]).toUpperCase();
-    const cm=/R640N?([ZF][A-Z]{2})([A-Z]{3})/.exec(sku);
-    const color=cm?cm[1]:'?', region=cm?cm[2]:(NORM(row[m.buyer])||'-');
-    const res=NORM(row[m.res]).toUpperCase();
-    const defs=[];
-    for(let j=m.d1;j<m.d1+4;j++){const v=NORM(row[j]); if(v) defs.push(v)}
-    sink.push({dt:d2s(d),cls,color:['ZKA','ZWA','ZDA'].includes(color)?color:'?',region,smp:Math.round(smp),ng:Math.round(ng),
-      shift:NORM(row[m.shift]).toUpperCase().startsWith('N')?'NIGHT':'DAY',
-      fail:res.startsWith('F')?1:0,defs});
+    const rec=oqcRec(g[i]||[],m);
+    if(rec) sink.push(rec);
   }
 }
 
@@ -2111,12 +2152,20 @@ function loadPaste(text,kind,sub,year,mode){
   YEAR_BASE = year || new Date().getFullYear();
   const wb=XLSX.read(text,{type:'string',FS:'\t',raw:true});
   const tmp=[];
+  const lkey=(kind==='OQC')?'전체':sub;
   if(kind==='PQC') parsePQC(wb,'paste',tmp,sub);
   else if(kind==='IQC') parseIQC(wb,tmp,sub);
   else parseOQC(wb,tmp,true);
-  if(!tmp.length) throw new Error('데이터를 못 읽었습니다 — 헤더 행까지 포함해서 복사했는지 확인하세요');
+  let headerless=false;
+  if(!tmp.length){                                   /* 헤더가 없으면 → 기억해둔 열 구조로 해석 */
+    const rows=pasteRows(kind,lkey,grid(wb.Sheets[wb.SheetNames[0]]));
+    if(rows.length){ tmp.push(...rows); headerless=true; }
+  }
+  if(!tmp.length) throw new Error(loadLayout(kind,lkey)
+    ? '붙여넣은 줄의 칸 구조가 저장된 양식과 달라요 — 엑셀에서 같은 위치의 열을 복사했는지 확인하세요'
+    : '처음 한 번은 제목(헤더) 줄까지 포함해서 넣어주세요. 그 뒤부터는 데이터 한 줄만 붙여넣어도 됩니다');
 
-  const replace = (mode!=='append');
+  const replace = headerless ? false : (mode!=='append');   /* 헤더 없는 한 줄 붙여넣기는 항상 '추가' */
   let removed=0;
   if(kind==='PQC'){
     if(replace){const b=RAW.P.length; RAW.P=RAW.P.filter(x=>x.grp!==sub); removed=b-RAW.P.length}
