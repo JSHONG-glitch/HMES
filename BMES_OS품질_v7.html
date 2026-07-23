@@ -341,8 +341,9 @@ margin-bottom:13px;display:grid;grid-template-columns:1.15fr 2fr;gap:26px;align-
 @media(max-width:1200px){.hero{grid-template-columns:1fr}.h-right{grid-template-columns:repeat(2,1fr)}}
 /* ═══ 종합: KPI 스트립 · 라인별 워스트5 · 주차별 급상승 ═══ */
 .kgrid{display:grid;grid-template-columns:repeat(6,1fr);gap:11px;margin-bottom:12px}
-@media(max-width:1420px){.kgrid{grid-template-columns:repeat(3,1fr)}}
-@media(max-width:820px){.kgrid{grid-template-columns:repeat(2,1fr)}}
+.kgrid.k5{grid-template-columns:repeat(5,1fr)}
+@media(max-width:1420px){.kgrid,.kgrid.k5{grid-template-columns:repeat(3,1fr)}}
+@media(max-width:820px){.kgrid,.kgrid.k5{grid-template-columns:repeat(2,1fr)}}
 .kpi .kd{display:flex;gap:4px;flex-wrap:wrap;margin:1px 0 4px}
 .kpi .kd .dl{margin-right:0}
 .kpi.dark{background:linear-gradient(135deg,#0D1420,#1B2740);border-color:#0D1420;color:#fff}
@@ -789,6 +790,163 @@ function colHead(cols){
   return cols.map(c=>`<th class="${cls[c.grp]}">${c.label}</th>`).join('');
 }
 
+/* ═══════════ 공통 엔진: KPI 증감 · 카테고리 워스트5 · 주차별 급상승 ═══════════ */
+/* 주·월 시계열의 마지막 두 구간으로 전주/전월 대비 증감 계산 */
+function kpiSerBy(rows,dtOf,inOf,ngOf,keyOf){const m=new Map();
+  rows.forEach(r=>{const k=keyOf(dtOf(r)); let a=m.get(k); if(!a){a={i:0,n:0};m.set(k,a)}
+    a.i+=inOf(r); a.n+=ngOf(r)});
+  return [...m.entries()].filter(([,a])=>a.i>0).sort((a,b)=>a[0]<b[0]?-1:1)
+    .map(([k,a])=>({k,p:ppm(a.n,a.i)}))}
+function kpiWM(rows,dtOf,inOf,ngOf){
+  const dOf=arr=>{const c=arr.at(-1)||null,p=arr.at(-2)||null;
+    return {c,p,d:(c&&p&&p.p>0)?(c.p-p.p)/p.p*100:null}};
+  return {w:dOf(kpiSerBy(rows,dtOf,inOf,ngOf,wkLab)),
+          m:dOf(kpiSerBy(rows,dtOf,inOf,ngOf,ds=>ds.slice(0,7)))}}
+/* 불량률 지표: 상승=악화(빨강) / 하락=개선(초록) */
+function kpiChip(lab,x){
+  if(!x||x.d==null) return `<span class="dl" style="color:var(--text-3);background:var(--canvas)">${lab} –</span>`;
+  const t=`${x.p.k}: ${nf(x.p.p)} → ${x.c.k}: ${nf(x.c.p)}`;
+  if(x.d>=300) return `<span class="dl bad" title="${t}">${lab} ▲${(1+x.d/100).toFixed(1)}배</span>`;
+  if(x.d>=0)  return `<span class="dl bad" title="${t}">${lab} ▲${Math.abs(x.d).toFixed(0)}%</span>`;
+  return `<span class="dl good" title="${t}">${lab} ▼${Math.abs(x.d).toFixed(0)}%</span>`}
+const kpiKd=(a,b)=>`<div class="kd">${a}${b}</div>`;
+
+/* 기간 창: 기준일까지의 최근 7일 / 28일 / 누적 */
+function lwFilter(rows,dtOf,base,mode){
+  if(mode==='all') return rows;
+  const days=mode==='w1'?7:28;
+  const f=new Date(base+'T00:00:00'); f.setDate(f.getDate()-(days-1));
+  const fs=f.toISOString().slice(0,10);
+  return rows.filter(r=>dtOf(r)>=fs)}
+const LW_LAB={w1:'최근 7일',w4:'최근 28일',all:'누적'};
+
+/* 카테고리(공정/자재/검사구분)별 워스트5 카드 그리드 HTML */
+function worstHTML(rows,{catOf,inOf,ngOf,defsOf,subOf,unit='PPM'}){
+  const m=new Map();
+  rows.forEach(r=>{const k=catOf(r); let a=m.get(k); if(!a){a={i:0,n:0,ds:0,d:new Map()};m.set(k,a)}
+    a.i+=inOf(r); a.n+=ngOf(r);
+    defsOf(r).forEach(([nm,q])=>{a.ds+=q; a.d.set(nm,(a.d.get(nm)||0)+q)})});
+  const arr=[...m.entries()].filter(([,a])=>a.i>0)
+    .map(([k,a])=>({k,...a,p:ppm(a.n,a.i)})).sort((a,b)=>b.p-a.p);
+  if(!arr.length) return '<div class="note">선택한 기간에 데이터가 없습니다.</div>';
+  const tp=ppm(arr.reduce((s,x)=>s+x.n,0),arr.reduce((s,x)=>s+x.i,0));
+  return arr.map(L=>{
+    const top=[...L.d.entries()].sort((a,b)=>b[1]-a[1]).slice(0,5);
+    const mx=top.length?top[0][1]:1;
+    const sev=L.p>tp*1.3?'b':L.p>tp?'w':'g';
+    return `<div class="lwCard ${sev==='b'?'hot':''}">
+      <div class="lwHead"><b title="${L.k}">${L.k}</b><span class="tag ${sev} num">${nf(L.p)} ${unit}</span></div>
+      <div class="lwSub num">${subOf?subOf(L.k)+' · ':''}분모 ${kf(L.i)} · NG ${nf(L.n)} · 전체 대비 ${tp>0?(L.p/tp).toFixed(1):'-'}배</div>
+      ${top.length?top.map(([nm,q],i)=>`<div class="lwRow">
+        <span class="rk ${i===0?'t':''}">${i+1}</span>
+        <span class="nm" title="${nm}">${nm}</span>
+        <span class="bb"><i style="width:${(q/mx*100).toFixed(0)}%"></i></span>
+        <span class="ct num">${nf(q)}</span>
+        <span class="sh num">${L.ds?Math.round(q/L.ds*100):0}%</span></div>`).join('')
+      :'<div class="lwSub">해당 기간 불량 없음</div>'}
+    </div>`}).join('');
+}
+
+/* 주차별 급상승 분석 — rows는 화면 필터가 이미 적용된 상태.
+   selEl 옵션을 채우고 bodyEl에 요약 경보 + 판정 테이블을 그린다. S.wk에 기준주 유지 */
+function spikeRender(bodyEl,selEl,S,o){
+  const {rows,dtOf,inOf,defsOf,catOf}=o;
+  const qn=o.qtyName||'NG', rn=o.rateName||'PPM';
+  const mNew=o.minNew??3, mSpk=o.minSpike??5, dSpk=o.dSpike??50, dUp=o.dUp??15,
+        fNew=o.floorNew??5, fSpk=o.floorSpike??10, minInp=o.minInp??MINQ;
+  const wkInp=new Map(), wkDef=new Map(), moInp=new Map(), moDef=new Map(), wkEnd=new Map();
+  rows.forEach(r=>{const ds=dtOf(r), w=wkLab(ds), mo=ds.slice(0,7);
+    wkInp.set(w,(wkInp.get(w)||0)+inOf(r)); moInp.set(mo,(moInp.get(mo)||0)+inOf(r));
+    if(!wkEnd.get(w)||ds>wkEnd.get(w)) wkEnd.set(w,ds);
+    defsOf(r).forEach(([nm,q])=>{
+      let a=wkDef.get(w); if(!a){a=new Map();wkDef.set(w,a)} a.set(nm,(a.get(nm)||0)+q);
+      let b=moDef.get(mo); if(!b){b=new Map();moDef.set(mo,b)} b.set(nm,(b.get(nm)||0)+q)})});
+  const weeks=[...wkInp.keys()].sort();
+  if(!weeks.length){selEl.innerHTML=''; bodyEl.innerHTML='<div class="note">선택한 조건에 데이터가 없습니다.</div>'; return}
+  if(!S.wk||!weeks.includes(S.wk)) S.wk=weeks.at(-1);
+  const wkRange=w=>{const d=new Date(wkEnd.get(w)+'T00:00:00');
+    const mon=new Date(d); mon.setDate(d.getDate()-((d.getDay()||7)-1));
+    const sun=new Date(mon); sun.setDate(mon.getDate()+6);
+    const f=x=>(x.getMonth()+1)+'/'+x.getDate(); return f(mon)+'~'+f(sun)};
+  selEl.innerHTML=[...weeks].reverse().map(w=>
+    `<option value="${w}" ${w===S.wk?'selected':''}>${w} (${wkRange(w)})</option>`).join('');
+  const wi=weeks.indexOf(S.wk), cw=S.wk, pw=wi>0?weeks[wi-1]:null;
+  const ci=wkInp.get(cw)||0, pi=pw?(wkInp.get(pw)||0):0;
+  const bm=wkEnd.get(cw).slice(0,7), by=+bm.slice(0,4), bmo=+bm.slice(5,7);
+  const pmKey=bmo===1?(by-1)+'-12':by+'-'+String(bmo-1).padStart(2,'0');
+  const pmi=moInp.get(pmKey)||0, pmMap=moDef.get(pmKey)||new Map();
+  const cMap=wkDef.get(cw)||new Map(), pMap=pw?(wkDef.get(pw)||new Map()):new Map();
+  const hw=weeks.slice(Math.max(0,wi-7),wi+1);
+  const names=new Set([...cMap.keys(),...pMap.keys()]);
+  const list=[];
+  names.forEach(nm=>{
+    const cq=cMap.get(nm)||0, pq=pMap.get(nm)||0, mq=pmMap.get(nm)||0;
+    if(cq===0&&pq<mNew) return;
+    const cp=ci?ppm(cq,ci):0, pp2=pi?ppm(pq,pi):null, mp=pmi?ppm(mq,pmi):null;
+    const dW=(pp2!=null&&pp2>0)?(cp-pp2)/pp2*100:null, dM=(mp!=null&&mp>0)?(cp-mp)/mp*100:null;
+    const nW=(pi>0&&pq===0&&cq>0), nM=(pmi>0&&mq===0&&cq>0);
+    let jd='keep';
+    if(cq>=mNew&&cp>=fNew&&pq===0&&mq===0&&(pi>0||pmi>0)) jd='new';
+    else if(cq>=mSpk&&cp>=fSpk&&((dW!=null&&dW>=dSpk)||(dM!=null&&dM>=dSpk)||nW||nM)) jd='spike';
+    else if(cq>=mNew&&((dW!=null&&dW>=dUp)||(dM!=null&&dM>=dUp))) jd='up';
+    else if(dW!=null&&dW<=-30&&(dM==null||dM<=-30)&&pq>=mSpk) jd='down';
+    list.push({nm,cq,pq,mq,cp,pp2,mp,dW,dM,nW,nM,jd});
+  });
+  const RK={new:0,spike:0,up:1,keep:2,down:3};
+  list.sort((a,b)=>(RK[a.jd]-RK[b.jd])||(b.cp-a.cp));
+  const spikes=list.filter(r=>r.jd==='spike'), news=list.filter(r=>r.jd==='new');
+  const JT={spike:['급상승','b'],new:['신규 발생','b'],up:['증가','w'],keep:['유지',''],down:['개선','g']};
+  const pctTx=d=>d>=300?`${(1+d/100).toFixed(1)}배`:`+${Math.round(d)}%`;
+  const why=r=>{
+    if(r.nW) return '전주 미발생';
+    if(r.dW!=null&&r.dW>=dSpk) return '전주 대비 '+pctTx(r.dW);
+    if(r.nM) return '전월 미발생';
+    if(r.dM!=null&&r.dM>=dSpk) return '전월 대비 '+pctTx(r.dM);
+    return ''};
+  const dTag=(d,isNew)=>{
+    if(isNew) return `<span class="dl bad">신규</span>`;
+    if(d==null) return `<span style="color:var(--text-3)">–</span>`;
+    if(d>=300) return `<span class="dl bad">▲ ${(1+d/100).toFixed(1)}배</span>`;
+    if(d>=1) return `<span class="dl bad">▲ ${Math.round(d)}%</span>`;
+    if(d>-1) return `<span style="color:var(--text-3);font-weight:700">±0%</span>`;
+    return `<span class="dl good">▼ ${Math.round(-d)}%</span>`};
+  const sm=[];
+  if(spikes.length) sm.push(`<div class="alert"><span class="i">▲</span><div><b>급상승 ${spikes.length}건</b> — ${
+    spikes.slice(0,3).map(r=>`<b>${r.nm}</b> (${why(r)}, ${nf(r.cq)}${qn==='NG'?'개':'건'})`).join(' · ')}${
+    spikes.length>3?` 외 ${spikes.length-3}건`:''}</div></div>`);
+  if(news.length) sm.push(`<div class="alert w"><span class="i">＋</span><div><b>신규 발생 ${news.length}건</b> — ${
+    news.slice(0,3).map(r=>`<b>${r.nm}</b> (${nf(r.cq)}${qn==='NG'?'개':'건'})`).join(' · ')}${
+    news.length>3?` 외 ${news.length-3}건`:''}</div></div>`);
+  if(!sm.length) sm.push(`<div class="alert g"><span class="i">✓</span><div>${cw} — 전주·전월 대비 급상승/신규 불량이 없습니다.</div></div>`);
+  const show=list.slice(0,14);
+  bodyEl.innerHTML=`
+    ${sm.join('')}
+    <div style="overflow-x:auto"><table class="tbl">
+    <thead><tr><th class="l">불량유형</th>${catOf?'<th class="l">구분</th>':''}<th class="l">최근 ${hw.length}주 추이</th>
+      <th>${cw} ${qn}</th><th>${rn}</th><th>전주 대비${pw?` (${pw.slice(3)})`:''}</th>
+      <th>전월 대비 (${+pmKey.slice(5,7)}월)</th><th class="l">판정</th></tr></thead>
+    <tbody>${show.map(r=>{
+      const heat=hw.map(w=>{const q=(wkDef.get(w)||new Map()).get(r.nm)||0, ii=wkInp.get(w)||0;
+        return {w,q,p:ii?ppm(q,ii):0}});
+      const mx=Math.max(...heat.map(h=>h.p),1);
+      const [jl,jc]=JT[r.jd];
+      return `<tr>
+        <td class="l" style="max-width:230px;overflow:hidden;text-overflow:ellipsis" title="${r.nm}"><b>${r.nm}</b></td>
+        ${catOf?`<td class="l"><span class="tag ${catOf(r.nm)==='기능'?'i':''}">${catOf(r.nm)}</span></td>`:''}
+        <td class="l"><span class="hcells">${heat.map(h=>
+          `<span class="hc ${h.w===cw?'cur':''}" title="${h.w} · ${nf(h.q)} · ${nf(h.p)} ${rn}"${
+            h.q?` style="background:rgba(222,66,57,${(0.12+0.68*h.p/mx).toFixed(2)})"`:''}></span>`).join('')}</span></td>
+        <td class="num"><b>${nf(r.cq)}</b></td>
+        <td class="num">${nf(r.cp)}</td>
+        <td>${dTag(r.dW,r.nW)}</td>
+        <td>${dTag(r.dM,r.nM)}</td>
+        <td class="l"><span class="tag ${jc}">${jl}</span></td></tr>`}).join('')}</tbody></table></div>
+    ${list.length>show.length?`<div class="note" style="margin-top:9px">표시 ${show.length}종 / 전체 ${list.length}종 — 급상승·신규 우선, 이후 ${rn} 순 정렬</div>`:''}
+    <div class="note" style="margin-top:9px">판정 기준 — <b>급상승</b>: 전주 또는 전월 대비 +${dSpk}% 이상 (${mSpk}↑·${fSpk}${rn}↑) ·
+      <b>신규</b>: 전주·전월 미발생 (${mNew}↑) · <b>증가</b>: +${dUp}% 이상 · <b>개선</b>: 전주 대비 −30% 이하 ·
+      ${rn} = 해당 주 ${o.baseName||'투입수량'} 기준${ci<minInp?' · <b style="color:var(--bad)">주의: 기준주 분모가 적어 변동이 과장될 수 있음</b>':''}</div>`;
+}
+
 /* ═══ IQC 화면 ═══ */
 function initIqc(){
   const M=IQC.m, R=IQC.r;
@@ -796,6 +954,7 @@ function initIqc(){
   const IQ_ITEMS=[['inc',"Incoming Q'ty"],['ins',"Inspection Q'ty"],['ngv','NG (vendor)'],
     ['vppm','NG PPM (vendor)'],['ng','NG (BJ)'],['ppm','NG (PPM)']];
   const S={base:M.dates.at(-1), part:'ALL', bk:'W', nM:3, nW:3, nD:7, cs:'T', met:'ppm', ys:'lin', sm:false,
+    lw:'w4', wk:null,
     items:new Set(JSON.parse(localStorage.getItem('iqItems')||'null')||['inc','ins','ng','ppm'])};
   const partVen=M.partVendor, hasV=M.hasVendorNG;
 
@@ -811,6 +970,20 @@ function initIqc(){
      <div class="div"></div>
      <span class="lb">표시 컬럼</span>
      ${stepper('iq','nM','월',S.nM)}${stepper('iq','nW','주',S.nW)}${stepper('iq','nD','일',S.nD)}
+   </div>
+   <div class="kgrid k5" id="iqKpi"></div>
+   <div class="card imp" style="margin-bottom:12px">
+     <div class="ch"><h2>자재별 워스트 5 불량</h2><span class="sub" id="iqLwSub"></span>
+       <div class="r"><div class="seg" id="iqLw">
+         <button data-v="w1">최근 7일</button><button data-v="w4" class="on">최근 28일</button>
+         <button data-v="all">누적</button></div></div></div>
+     <div class="lwGrid" id="iqLwG"></div>
+   </div>
+   <div class="card imp" style="margin-bottom:12px">
+     <div class="ch"><h2>주차별 급상승 불량 분석</h2>
+       <span class="sub">기준주를 전주·전월과 비교 — 부전 검사(BJ) 불량 기준</span>
+       <div class="r"><span class="sub">기준주</span><select id="iqWk"></select></div></div>
+     <div id="iqSpk"></div>
    </div>
    <div class="card" style="margin-bottom:12px">
      <div class="ch"><h2>불량률 추이</h2><span class="sub" id="iqTsub"></span>
@@ -872,12 +1045,13 @@ function initIqc(){
       draw();
     });
   }
-  ['iqMet','iqSm'].forEach(id=>el(id).addEventListener('click',e=>{
+  ['iqMet','iqSm','iqLw'].forEach(id=>el(id).addEventListener('click',e=>{
     const b=e.target.closest('button');if(!b)return;
     el(id).querySelectorAll('button').forEach(x=>x.classList.remove('on'));b.classList.add('on');
-    const K={iqMet:'met',iqSm:'sm'}[id];
+    const K={iqMet:'met',iqSm:'sm',iqLw:'lw'}[id];
     S[K]= K==='sm' ? b.dataset.v==='1' : b.dataset.v;
     draw()}));
+  el('iqWk').onchange=e=>{S.wk=e.target.value; draw()};
   document.getElementById('iqcCsv').onclick=()=>{
     const {cols,map}=periodCols(M.dates,S.base,S.nM,S.nW,S.nD);
     const base=scopeAll();
@@ -1024,6 +1198,50 @@ function initIqc(){
       card('협력사',byKey(r=>M.vendors[r[3]]),'PPM')+
       card('색상',byKey(r=>CN[M.colors[r[4]]]),'PPM')+
       card('불량유형',dtop,'PC');
+
+    /* ── 상단 KPI 스트립 ── */
+    const dtF=r=>M.dates[r[0]];
+    const iqDefs=r=>{const d=r[9],o2=[];for(let j=0;j<d.length;j+=2)o2.push([M.defs[d[j]],d[j+1]]);return o2};
+    const dBJ=kpiWM(rows,dtF,r=>r[6],r=>r[8]);
+    const venRows=rows.filter(r=>hasV[M.parts[r[1]]]);
+    const dVen=kpiWM(venRows,dtF,r=>r[5],r=>r[7]);
+    const kInc=rows.reduce((a,r)=>a+r[5],0), kIns=rows.reduce((a,r)=>a+r[6],0);
+    const kNg=rows.reduce((a,r)=>a+r[8],0);
+    const kIncV=venRows.reduce((a,r)=>a+r[5],0), kNgv=venRows.reduce((a,r)=>a+r[7],0);
+    const pmW=new Map();
+    rows.forEach(r=>{const k=M.parts[r[1]]; let a=pmW.get(k); if(!a){a={i:0,n:0};pmW.set(k,a)} a.i+=r[6]; a.n+=r[8]});
+    const wPart=[...pmW.entries()].filter(([,a])=>a.i>0).map(([k,a])=>({k,p:ppm(a.n,a.i)})).sort((a,b)=>b.p-a.p)[0];
+    const dm2=new Map();
+    rows.forEach(r=>iqDefs(r).forEach(([k,q])=>dm2.set(k,(dm2.get(k)||0)+q)));
+    const wDef=[...dm2.entries()].sort((a,b)=>b[1]-a[1])[0];
+    el('iqKpi').innerHTML=`
+      <div class="card kpi"><div class="kl">입고 불량률 (부전 검사)</div>
+        <div class="kv num">${nf(ppm(kNg,kIns))}<em>PPM</em></div>
+        ${kpiKd(kpiChip('전주',dBJ.w),kpiChip('전월',dBJ.m))}
+        <div class="kf num">검사 ${kf(kIns)} · NG ${nf(kNg)}</div></div>
+      <div class="card kpi"><div class="kl">협력사 자체검사 불량률</div>
+        <div class="kv num">${kIncV?nf(ppm(kNgv,kIncV)):'-'}<em>PPM</em></div>
+        ${kpiKd(kpiChip('전주',dVen.w),kpiChip('전월',dVen.m))}
+        <div class="kf num">입고 ${kf(kIncV)} · NG ${nf(kNgv)}</div></div>
+      <div class="card kpi"><div class="kl">입고 / 검사 수량</div>
+        <div class="kv num">${kf(kInc)}<em>/ ${kf(kIns)}</em></div>
+        <div class="kf num">기준일 ${S.base}까지${S.part==='ALL'?'':' · '+S.part}</div></div>
+      <div class="card kpi"><div class="kl">워스트 자재</div>
+        <div class="kv num" style="font-size:19px">${wPart?wPart.k:'-'}</div>
+        <div class="kf num">${wPart?nf(wPart.p)+' PPM (검사수량 기준)':'데이터 없음'}</div></div>
+      <div class="card kpi"><div class="kl">워스트 불량유형</div>
+        <div class="kv" style="font-size:15px;line-height:1.35;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${wDef?wDef[0]:''}">${wDef?wDef[0]:'-'}</div>
+        <div class="kf num">${wDef?nf(wDef[1])+' PC 누적':'데이터 없음'}</div></div>`;
+
+    /* ── 자재별 워스트5 ── */
+    el('iqLwSub').textContent=`${LW_LAB[S.lw]} (기준일 ${S.base}까지) · 분모 = 검사수량(BJ)`;
+    el('iqLwG').innerHTML=worstHTML(lwFilter(rows,dtF,S.base,S.lw),{
+      catOf:r=>M.parts[r[1]], inOf:r=>r[6], ngOf:r=>r[8], defsOf:iqDefs,
+      subOf:k=>partVen[k]?partVen[k].join('/'):''});
+
+    /* ── 주차별 급상승 ── */
+    spikeRender(el('iqSpk'),el('iqWk'),S,{rows,dtOf:dtF,inOf:r=>r[6],defsOf:iqDefs,
+      baseName:'검사수량(BJ)'});
   }
   draw();
 }
@@ -1035,6 +1253,7 @@ function initPqc(){
   const PQ_ITEMS=[['inp',"Input Q'ty"],['ng','NG'],['ppm','NG (PPM)'],
     ['fng','기능 NG'],['vng','외관 NG'],['fppm','기능 PPM'],['vppm','외관 PPM']];
   const S={base:M.dates.at(-1),axis:'grp',bk:'W',grp:'ALL',nM:3,nW:3,nD:7,cs:'T',met:'ppm',ys:'lin',sm:false,
+    lw:'w4', wk:null,
     items:new Set(JSON.parse(localStorage.getItem('pqItems')||'null')||['inp','ng','ppm'])};
   /* 라인은 공정마다 별개다: 전 공정 조회 시 '공정·라인'으로 구분 */
   const lineKey=r=>(S.grp==='ALL') ? M.grps[r[1]]+' · '+M.lines[r[2]] : M.lines[r[2]];
@@ -1053,6 +1272,20 @@ function initPqc(){
        `<button data-v="${k}" class="${i?'':'on'}">${v.l}</button>`).join('')}</div>
      <div class="div"></div><span class="lb">표시 컬럼</span>
      ${stepper('pq','nM','월',S.nM)}${stepper('pq','nW','주',S.nW)}${stepper('pq','nD','일',S.nD)}
+   </div>
+   <div class="kgrid k5" id="pqKpi"></div>
+   <div class="card imp" style="margin-bottom:12px">
+     <div class="ch"><h2>공정별 워스트 5 불량</h2><span class="sub" id="pqLwSub"></span>
+       <div class="r"><div class="seg" id="pqLw">
+         <button data-v="w1">최근 7일</button><button data-v="w4" class="on">최근 28일</button>
+         <button data-v="all">누적</button></div></div></div>
+     <div class="lwGrid" id="pqLwG"></div>
+   </div>
+   <div class="card imp" style="margin-bottom:12px">
+     <div class="ch"><h2>주차별 급상승 불량 분석</h2>
+       <span class="sub">기준주를 전주·전월과 비교해 갑자기 뜬 불량을 자동 판정</span>
+       <div class="r"><span class="sub">기준주</span><select id="pqWk"></select></div></div>
+     <div id="pqSpk"></div>
    </div>
    <div class="card" style="margin-bottom:12px">
      <div class="ch"><h2>불량률 추이</h2><span class="sub" id="pqTsub"></span>
@@ -1086,12 +1319,13 @@ function initPqc(){
   const el=id=>document.getElementById(id);
   el('pqBase').onchange=e=>{S.base=e.target.value;draw()};
   bindSteppers(root,S,()=>draw());
-  ['pqGrp','pqAxis','pqBk','pqMet','pqSm'].forEach(id=>el(id).addEventListener('click',e=>{
+  ['pqGrp','pqAxis','pqBk','pqMet','pqSm','pqLw'].forEach(id=>el(id).addEventListener('click',e=>{
     const b=e.target.closest('button');if(!b)return;
     el(id).querySelectorAll('button').forEach(x=>x.classList.remove('on'));b.classList.add('on');
-    const K={pqGrp:'grp',pqAxis:'axis',pqBk:'bk',pqMet:'met',pqSm:'sm'}[id];
+    const K={pqGrp:'grp',pqAxis:'axis',pqBk:'bk',pqMet:'met',pqSm:'sm',pqLw:'lw'}[id];
     S[K]= K==='sm' ? b.dataset.v==='1' : b.dataset.v;
     draw()}));
+  el('pqWk').onchange=e=>{S.wk=e.target.value; draw()};
   document.getElementById('pqcCsv').onclick=()=>{
     const {cols,map}=periodCols(M.dates,S.base,S.nM,S.nW,S.nD);
     const ax=AX[S.axis], rows=scope();
@@ -1255,6 +1489,48 @@ function initPqc(){
     const dtop=[...dm.entries()].map(([k,v])=>({k,v})).sort((a,b)=>b.v-a.v).slice(0,5);
     el('pqCards').innerHTML=card('공정',by(AX.grp.f),'PPM')+card('라인',by(AX.line.f),'PPM')+
       card('색상',by(AX.color.f),'PPM')+card('불량유형',dtop,'PC');
+
+    /* ── 상단 KPI 스트립 ── */
+    const dtF=r=>M.dates[r[0]];
+    const pqDefs=r=>{const d=r[7],o2=[];for(let j=0;j<d.length;j+=2)o2.push([M.defs[d[j]],d[j+1]]);return o2};
+    const dAll=kpiWM(rows,dtF,r=>r[5],r=>r[6]);
+    const dFn=kpiWM(rows,dtF,r=>r[5],r=>fvOf(r,M.defs).f);
+    const dVs=kpiWM(rows,dtF,r=>r[5],r=>fvOf(r,M.defs).v);
+    let FF=0,VV=0; rows.forEach(r=>{const x=fvOf(r,M.defs);FF+=x.f;VV+=x.v});
+    const gm2=new Map();
+    rows.forEach(r=>{const k=M.grps[r[1]]; let a=gm2.get(k); if(!a){a={i:0,n:0};gm2.set(k,a)} a.i+=r[5]; a.n+=r[6]});
+    const wGrp=[...gm2.entries()].filter(([,a])=>a.i>0).map(([k,a])=>({k,p:ppm(a.n,a.i)})).sort((a,b)=>b.p-a.p)[0];
+    const dm2=new Map();
+    rows.forEach(r=>pqDefs(r).forEach(([k,q])=>dm2.set(k,(dm2.get(k)||0)+q)));
+    const wDef=[...dm2.entries()].sort((a,b)=>b[1]-a[1])[0];
+    el('pqKpi').innerHTML=`
+      <div class="card kpi"><div class="kl">공정 불량률${S.grp==='ALL'?'':' · '+S.grp}</div>
+        <div class="kv num">${nf(ppm(TN,TI))}<em>PPM</em></div>
+        ${kpiKd(kpiChip('전주',dAll.w),kpiChip('전월',dAll.m))}
+        <div class="kf num">투입 ${kf(TI)} · NG ${kf(TN)}</div></div>
+      <div class="card kpi"><div class="kl">기능 불량률</div>
+        <div class="kv num">${nf(ppm(FF,TI))}<em>PPM</em></div>
+        ${kpiKd(kpiChip('전주',dFn.w),kpiChip('전월',dFn.m))}
+        <div class="kf num">기능 NG ${nf(FF)}</div></div>
+      <div class="card kpi"><div class="kl">외관 불량률</div>
+        <div class="kv num">${nf(ppm(VV,TI))}<em>PPM</em></div>
+        ${kpiKd(kpiChip('전주',dVs.w),kpiChip('전월',dVs.m))}
+        <div class="kf num">외관 NG ${nf(VV)} · 비중 ${(FF+VV?VV/(FF+VV)*100:0).toFixed(0)}%</div></div>
+      <div class="card kpi"><div class="kl">워스트 공정</div>
+        <div class="kv num" style="font-size:19px">${wGrp?wGrp.k:'-'}</div>
+        <div class="kf num">${wGrp?nf(wGrp.p)+' PPM':'데이터 없음'}</div></div>
+      <div class="card kpi"><div class="kl">워스트 불량유형</div>
+        <div class="kv" style="font-size:15px;line-height:1.35;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${wDef?wDef[0]:''}">${wDef?wDef[0]:'-'}</div>
+        <div class="kf num">${wDef?nf(wDef[1])+' PC 누적':'데이터 없음'}</div></div>`;
+
+    /* ── 공정별 워스트5 ── */
+    el('pqLwSub').textContent=`${LW_LAB[S.lw]} (기준일 ${S.base}까지) · NG 수량 기준`;
+    el('pqLwG').innerHTML=worstHTML(lwFilter(rows,dtF,S.base,S.lw),{
+      catOf:r=>M.grps[r[1]], inOf:r=>r[5], ngOf:r=>r[6], defsOf:pqDefs});
+
+    /* ── 주차별 급상승 ── */
+    spikeRender(el('pqSpk'),el('pqWk'),S,{rows,dtOf:dtF,inOf:r=>r[5],defsOf:pqDefs,
+      catOf:catOfDef, baseName:'PQC 투입수량'});
   }
   draw();
 }
@@ -1542,7 +1818,8 @@ function initOqc(){
   const OWC={'부전':'#5B5BD6','삼성':'#DE4239'};
   /* Inline SEV = 삼성 라인 상시 인라인 검출 기록. LOT 번호 없음 → 합격/불합격 판정 개념 없음 */
   const NOLOT={'Inline SEV':true};
-  const S={base:M.dates.at(-1), cls:new Set(CLS), bk:'W', nM:3,nW:3,nD:7, met:'ppm', ys:'lin', sm:false, cs:'T'};
+  const S={base:M.dates.at(-1), cls:new Set(CLS), bk:'W', nM:3,nW:3,nD:7, met:'ppm', ys:'lin', sm:false, cs:'T',
+    lw:'w4', wk:null};
 
   root.innerHTML=`
    <div class="fbar">
@@ -1558,6 +1835,19 @@ function initOqc(){
      ${stepper('oq','nM','월',S.nM)}${stepper('oq','nW','주',S.nW)}${stepper('oq','nD','일',S.nD)}
    </div>
    <div id="oqBanner"></div>
+   <div class="card imp" style="margin-bottom:12px">
+     <div class="ch"><h2>검사구분별 워스트 5 불량</h2><span class="sub" id="oqLwSub"></span>
+       <div class="r"><div class="seg" id="oqLw">
+         <button data-v="w1">최근 7일</button><button data-v="w4" class="on">최근 28일</button>
+         <button data-v="all">누적</button></div></div></div>
+     <div class="lwGrid" id="oqLwG"></div>
+   </div>
+   <div class="card imp" style="margin-bottom:12px">
+     <div class="ch"><h2>주차별 급상승 불량 분석</h2>
+       <span class="sub">발생 건수 기준 · 시료수 대비 발생률로 전주·전월과 비교</span>
+       <div class="r"><span class="sub">기준주</span><select id="oqWk"></select></div></div>
+     <div id="oqSpk"></div>
+   </div>
    <div class="card" style="margin-bottom:12px">
      <div class="ch"><h2>불량률 추이</h2><span class="sub" id="oqTsub"></span>
        <div class="r">
@@ -1597,13 +1887,14 @@ function initOqc(){
     root.querySelectorAll('.chip').forEach(c=>c.classList.toggle('on',S.cls.has(c.dataset.v)));
     draw();
   });
-  ['oqBk','oqMet','oqSm','oqCardScope'].forEach(id=>el(id).addEventListener('click',e=>{
+  ['oqBk','oqMet','oqSm','oqCardScope','oqLw'].forEach(id=>el(id).addEventListener('click',e=>{
     const b=e.target.closest('button'); if(!b) return;
     el(id).querySelectorAll('button').forEach(x=>x.classList.remove('on')); b.classList.add('on');
-    const K={oqBk:'bk',oqMet:'met',oqSm:'sm',oqCardScope:'cs'}[id];
+    const K={oqBk:'bk',oqMet:'met',oqSm:'sm',oqCardScope:'cs',oqLw:'lw'}[id];
     S[K]= K==='sm' ? b.dataset.v==='1' : b.dataset.v;
     draw();
   }));
+  el('oqWk').onchange=e=>{S.wk=e.target.value; draw()};
   root.addEventListener('click',e=>{
     const c=e.target.closest('.chip'); if(!c) return;
     const v=c.dataset.v;
@@ -1632,7 +1923,7 @@ function initOqc(){
     const {cols,map}=periodCols(M.dates,S.base,S.nM,S.nW,S.nD);
     const rows=scope();
 
-    /* ── 부전 vs 삼성 검출력 배너 (Inline SEV 제외: 성격이 다름) ── */
+    /* ── 상단 KPI 스트립 (검사구분 선택과 무관 · 기준일까지 전체) ── */
     const allC=scopeAllCls();
     const agg=(pred)=>{let s2=0,n=0;
       allC.forEach(r=>{if(pred(M.classes[r[1]])){s2+=r[5];n+=r[6]}});return {s:s2,n,p:ppm(n,s2)}};
@@ -1640,23 +1931,34 @@ function initOqc(){
     const sev=agg(c=>c==='OFI');
     const inl=agg(c=>c==='Inline SEV');
     const ratio=bj.p?sev.p/bj.p:0;
-    el('oqBanner').innerHTML=`<div class="banner">
-      <div><div class="lbl">부전 자체검사 (AQL + Mass)</div>
-        <div class="big num">${nf(bj.p)}<em>PPM</em></div>
-        <div style="margin-top:6px;font-size:11px;color:#8D97AC">시료 ${nf(bj.s)} PC · NG ${nf(bj.n)}</div></div>
-      <div class="sep"></div>
-      <div><div class="lbl">삼성 검사 (OFI)</div>
-        <div class="big num" style="color:#FF8B84">${nf(sev.p)}<em>PPM</em></div>
-        <div style="margin-top:6px;font-size:11px;color:#8D97AC">시료 ${nf(sev.s)} PC · NG ${nf(sev.n)}</div></div>
-      <div class="sep"></div>
-      <div class="txt">
-        ${ratio>1
-          ? `삼성이 우리보다 <b class="hi">${ratio.toFixed(1)}배</b> 더 잡아냅니다 — <b>우리 검사에서 빠져나간 불량</b>이 그만큼 있다는 뜻입니다.<br>
-             <b>검출력(AQL 샘플 크기 · 검사 기준 · 검사원 숙련도)</b>부터 봐야 합니다.`
-          : `부전 검출률이 삼성보다 높습니다 (${(1/(ratio||1)).toFixed(1)}배). 사내에서 걸러내고 있다는 신호입니다.`}
-        <br><span style="color:#8D97AC">삼성 라인 인라인 검출: <b style="color:#FFC58B">${(inl.s?inl.n/inl.s*100:0).toFixed(2)}%</b>
-        (${nf(inl.n)} / ${nf(inl.s)} PC) — LOT 판정 아님, 상시 검출률</span>
-      </div></div>`;
+    const dtF=r=>M.dates[r[0]];
+    const dBJk=kpiWM(allC.filter(r=>['AQL','Mass'].includes(M.classes[r[1]])),dtF,r=>r[5],r=>r[6]);
+    const dOFk=kpiWM(allC.filter(r=>M.classes[r[1]]==='OFI'),dtF,r=>r[5],r=>r[6]);
+    const dILk=kpiWM(allC.filter(r=>M.classes[r[1]]==='Inline SEV'),dtF,r=>r[5],r=>r[6]);
+    const lotAll=allC.filter(r=>!NOLOT[M.classes[r[1]]]);
+    const failAll=lotAll.filter(r=>r[7]===1).length;
+    el('oqBanner').innerHTML=`<div class="kgrid k5">
+      <div class="card kpi dark"><div class="kl">삼성 유출 배율 (OFI/부전)</div>
+        <div class="kv num"><span class="hi">${ratio.toFixed(1)}</span><em>배</em></div>
+        <div class="kf num">부전 ${nf(bj.p)} → 삼성 ${nf(sev.p)} PPM</div></div>
+      <div class="card kpi"><div class="kl">부전 출하 불량률 (AQL+Mass)</div>
+        <div class="kv num">${nf(bj.p)}<em>PPM</em></div>
+        ${kpiKd(kpiChip('전주',dBJk.w),kpiChip('전월',dBJk.m))}
+        <div class="kf num">시료 ${kf(bj.s)} · NG ${nf(bj.n)}</div></div>
+      <div class="card kpi"><div class="kl">삼성 OFI 불량률</div>
+        <div class="kv num">${nf(sev.p)}<em>PPM</em></div>
+        ${kpiKd(kpiChip('전주',dOFk.w),kpiChip('전월',dOFk.m))}
+        <div class="kf num">시료 ${kf(sev.s)} · NG ${nf(sev.n)}</div></div>
+      <div class="card kpi"><div class="kl">삼성 인라인 검출률</div>
+        <div class="kv num" style="color:var(--bad)">${(inl.s?inl.n/inl.s*100:0).toFixed(2)}<em>%</em></div>
+        ${kpiKd(kpiChip('전주',dILk.w),kpiChip('전월',dILk.m))}
+        <div class="kf num">${nf(inl.n)} / ${nf(inl.s)} PC · LOT 판정 아님</div></div>
+      <div class="card kpi"><div class="kl">LOT 불합격률</div>
+        <div class="kv num">${(lotAll.length?failAll/lotAll.length*100:0).toFixed(1)}<em>%</em></div>
+        <div class="kf num">불합격 ${nf(failAll)} / ${nf(lotAll.length)} LOT (Inline SEV 제외)</div></div>
+    </div>${ratio>1?`<div class="alert" style="margin-bottom:12px"><span class="i">!</span><div>
+      삼성이 우리보다 <b>${ratio.toFixed(1)}배</b> 더 잡아냅니다 — 그만큼 <b>유출</b>되고 있다는 뜻.
+      검출력(AQL 샘플 크기 · 검사 기준 · 검사원 숙련도)부터 점검해야 합니다.</div></div>`:''}`;
 
     /* 추이 — 검사구분별 */
     const keys=CLS.filter(c=>S.cls.has(c));
@@ -1774,6 +2076,16 @@ function initOqc(){
         r[7]?'FAIL':'PASS', r[8].map(d=>M.defs[d]).join(' / ')]));
       return out;
     };
+
+    /* ── 검사구분별 워스트5 · 주차별 급상승 (칩 선택 + 기준일 적용) ── */
+    const oqDefs=r=>r[8].map(d=>[M.defs[d],1]);
+    el('oqLwSub').textContent=`${LW_LAB[S.lw]} (기준일 ${S.base}까지) · 발생 건수 기준 · 불량률 = NG ÷ 시료수`;
+    el('oqLwG').innerHTML=worstHTML(lwFilter(rows,dtF,S.base,S.lw),{
+      catOf:r=>M.classes[r[1]], inOf:r=>r[5], ngOf:r=>r[6], defsOf:oqDefs,
+      subOf:k=>OWNER[k]||'?'});
+    spikeRender(el('oqSpk'),el('oqWk'),S,{rows,dtOf:dtF,inOf:r=>r[5],defsOf:oqDefs,
+      qtyName:'발생',rateName:'PPM',minNew:2,minSpike:3,dSpike:100,floorNew:0,floorSpike:0,
+      minInp:500,baseName:'시료수'});
   }
   el('oqCsv').onclick=()=>{
     const out=window.__oqExport?window.__oqExport():[];
@@ -3328,7 +3640,7 @@ async function restoreHR(){ const h=await idbGet('hr'); if(h) HR=h; }
 
 /* ═══════════ 품질 종합 ═══════════ */
 /* 종합 화면 상태 — 재렌더/데이터 갱신에도 유지 */
-const DS={bk:'M', lp:'w4', wk:null};
+const DS={bk:'M'};
 function initDash(){
   const root=document.getElementById('DASH_ROOT');
   const mP=PQC.m, mI=IQC.m, mO=OQC.m;
@@ -3352,30 +3664,12 @@ function initDash(){
   const ser=m=>buckets.map(b=>{const a=m.get(b); return a&&a.i?Math.round(ppm(a.n,a.i)):null});
   const sP=ser(gP), sI=ser(gI), sOS=ser(gOS), sOB=ser(gOB);
 
-  /* ── KPI: 주·월 시계열 → 전주/전월 대비 증감 ── */
-  const serBy=(rows,dtOf,inOf,ngOf,keyOf)=>{const m=new Map();
-    rows.forEach(r=>{const k=keyOf(dtOf(r)); let a=m.get(k); if(!a){a={i:0,n:0};m.set(k,a)}
-      a.i+=inOf(r); a.n+=ngOf(r)});
-    return [...m.entries()].filter(([,a])=>a.i>0).sort((a,b)=>a[0]<b[0]?-1:1)
-      .map(([k,a])=>({k,p:ppm(a.n,a.i)}))};
-  const dOf=arr=>{const c=arr.at(-1)||null,p=arr.at(-2)||null;
-    return {c,p,d:(c&&p&&p.p>0)?(c.p-p.p)/p.p*100:null}};
-  const wm=(rows,dtOf,inOf,ngOf)=>({
-    w:dOf(serBy(rows,dtOf,inOf,ngOf,wkLab)),
-    m:dOf(serBy(rows,dtOf,inOf,ngOf,ds=>ds.slice(0,7)))});
-  const dP=wm(PQC.r,r=>mP.dates[r[0]],r=>r[5],r=>r[6]);
-  const dI=wm(IQC.r,r=>mI.dates[r[0]],r=>r[6],r=>r[8]);
-  const dOBk=wm(oBJ,r=>mO.dates[r[0]],r=>r[5],r=>r[6]);
-  const dOSk=wm(oSEV,r=>mO.dates[r[0]],r=>r[5],r=>r[6]);
-  const dINk=wm(oINL,r=>mO.dates[r[0]],r=>r[5],r=>r[6]);
-  /* 불량률 지표: 상승=악화(빨강) / 하락=개선(초록) */
-  const chip=(lab,x)=>{
-    if(x.d==null) return `<span class="dl" style="color:var(--text-3);background:var(--canvas)">${lab} –</span>`;
-    const t=`${x.p.k}: ${nf(x.p.p)} → ${x.c.k}: ${nf(x.c.p)} PPM`;
-    if(x.d>=300) return `<span class="dl bad" title="${t}">${lab} ▲${(1+x.d/100).toFixed(1)}배</span>`;
-    if(x.d>=0)  return `<span class="dl bad" title="${t}">${lab} ▲${Math.abs(x.d).toFixed(0)}%</span>`;
-    return `<span class="dl good" title="${t}">${lab} ▼${Math.abs(x.d).toFixed(0)}%</span>`};
-  const kd=(a,b)=>`<div class="kd">${a}${b}</div>`;
+  /* ── KPI: 전주/전월 대비 증감 (공통 엔진) ── */
+  const dP=kpiWM(PQC.r,r=>mP.dates[r[0]],r=>r[5],r=>r[6]);
+  const dI=kpiWM(IQC.r,r=>mI.dates[r[0]],r=>r[6],r=>r[8]);
+  const dOBk=kpiWM(oBJ,r=>mO.dates[r[0]],r=>r[5],r=>r[6]);
+  const dOSk=kpiWM(oSEV,r=>mO.dates[r[0]],r=>r[5],r=>r[6]);
+  const dINk=kpiWM(oINL,r=>mO.dates[r[0]],r=>r[5],r=>r[6]);
 
   /* 공정별 */
   const gg=new Map();
@@ -3404,40 +3698,24 @@ function initDash(){
        <div class="kf num">부전 ${nf(tOB.p)} → 삼성 ${nf(tOS.p)} PPM</div></div>
      <div class="card kpi"><div class="kl">공정 불량률 (PQC)</div>
        <div class="kv num">${nf(tP.p)}<em>PPM</em></div>
-       ${kd(chip('전주',dP.w),chip('전월',dP.m))}
+       ${kpiKd(kpiChip('전주',dP.w),kpiChip('전월',dP.m))}
        <div class="kf num">투입 ${kf(tP.i)} · NG ${kf(tP.n)}</div></div>
      <div class="card kpi"><div class="kl">입고 불량률 (IQC)</div>
        <div class="kv num">${nf(tI.p)}<em>PPM</em></div>
-       ${kd(chip('전주',dI.w),chip('전월',dI.m))}
+       ${kpiKd(kpiChip('전주',dI.w),kpiChip('전월',dI.m))}
        <div class="kf num">검사 ${kf(tI.i)} · NG ${kf(tI.n)}</div></div>
      <div class="card kpi"><div class="kl">출하 불량률 (부전 OQC)</div>
        <div class="kv num">${nf(tOB.p)}<em>PPM</em></div>
-       ${kd(chip('전주',dOBk.w),chip('전월',dOBk.m))}
+       ${kpiKd(kpiChip('전주',dOBk.w),kpiChip('전월',dOBk.m))}
        <div class="kf num">시료 ${kf(tOB.i)} · NG ${nf(tOB.n)}</div></div>
      <div class="card kpi"><div class="kl">삼성 OFI 불량률</div>
        <div class="kv num">${nf(tOS.p)}<em>PPM</em></div>
-       ${kd(chip('전주',dOSk.w),chip('전월',dOSk.m))}
+       ${kpiKd(kpiChip('전주',dOSk.w),kpiChip('전월',dOSk.m))}
        <div class="kf num">시료 ${kf(tOS.i)} · NG ${nf(tOS.n)}</div></div>
      <div class="card kpi"><div class="kl">삼성 인라인 검출</div>
        <div class="kv num" style="color:var(--bad)">${(tIN.i?tIN.n/tIN.i*100:0).toFixed(2)}<em>%</em></div>
-       ${kd(chip('전주',dINk.w),chip('전월',dINk.m))}
+       ${kpiKd(kpiChip('전주',dINk.w),kpiChip('전월',dINk.m))}
        <div class="kf num">${nf(tIN.n)} / ${nf(tIN.i)} PC · 외관비중 ${(FV.f+FV.v?FV.v/(FV.f+FV.v)*100:0).toFixed(0)}%</div></div>
-   </div>
-
-   <div class="card imp" style="margin-bottom:12px">
-     <div class="ch"><h2>라인별 워스트 5 불량</h2><span class="sub" id="dLwSub"></span>
-       <div class="r"><div class="seg" id="dLwSeg">
-         <button data-v="w1" ${S.lp==='w1'?'class="on"':''}>최근 1주</button>
-         <button data-v="w4" ${S.lp==='w4'?'class="on"':''}>최근 4주</button>
-         <button data-v="all" ${S.lp==='all'?'class="on"':''}>누적</button></div></div></div>
-     <div class="lwGrid" id="dLW"></div>
-   </div>
-
-   <div class="card imp" style="margin-bottom:12px">
-     <div class="ch"><h2>주차별 급상승 불량 분석</h2>
-       <span class="sub">기준주를 전주·전월과 비교해 갑자기 뜬 불량을 자동 판정</span>
-       <div class="r"><span class="sub">기준주</span><select id="dWkSel"></select></div></div>
-     <div id="dWK"></div>
    </div>
 
    <div class="grid g3">
@@ -3480,144 +3758,6 @@ function initDash(){
   document.getElementById('dsub').textContent=
     `PQC ${mP.dates[0]} ~ ${mP.dates.at(-1)} · IQC ~${mI.dates.at(-1)} · OQC ~${mO.dates.at(-1)}`;
 
-  /* ── 라인별 워스트 5 ── */
-  const lastD=mP.dates.at(-1);
-  function drawLW(){
-    let ok, subTxt;
-    if(S.lp==='w1'){const w=wkLab(lastD); ok=ds=>wkLab(ds)===w; subTxt=`기준주 ${w}`}
-    else if(S.lp==='w4'){const f=new Date(lastD+'T00:00:00'); f.setDate(f.getDate()-27);
-      const fs=f.toISOString().slice(0,10); ok=ds=>ds>=fs; subTxt=`${fs} ~ ${lastD}`}
-    else{ok=()=>true; subTxt=`${mP.dates[0]} ~ ${lastD} 누적`}
-    el('dLwSub').textContent=subTxt+' · NG 수량 기준';
-    const m=new Map();
-    PQC.r.forEach(r=>{const ds=mP.dates[r[0]]; if(!ok(ds))return;
-      const k=mP.lines[r[2]]; let a=m.get(k); if(!a){a={i:0,n:0,d:new Map()};m.set(k,a)}
-      a.i+=r[5]; a.n+=r[6]; const d=r[7];
-      for(let j=0;j<d.length;j+=2){const nm=mP.defs[d[j]]; a.d.set(nm,(a.d.get(nm)||0)+d[j+1])}});
-    const arr=[...m.entries()].filter(([,a])=>a.i>0)
-      .map(([k,a])=>({k,...a,p:ppm(a.n,a.i)})).sort((a,b)=>b.p-a.p);
-    const ti=arr.reduce((s,x)=>s+x.i,0), tn=arr.reduce((s,x)=>s+x.n,0);
-    const tp=ppm(tn,ti);
-    el('dLW').innerHTML=arr.length?arr.map(L=>{
-      const top=[...L.d.entries()].sort((a,b)=>b[1]-a[1]).slice(0,5);
-      const mx=top.length?top[0][1]:1;
-      const sev=L.p>tp*1.3?'b':L.p>tp?'w':'g';
-      return `<div class="lwCard ${sev==='b'?'hot':''}">
-        <div class="lwHead"><b>${L.k}</b><span class="tag ${sev} num">${nf(L.p)} PPM</span></div>
-        <div class="lwSub num">투입 ${kf(L.i)} · NG ${nf(L.n)} · 전체 대비 ${tp>0?(L.p/tp).toFixed(1):'-'}배</div>
-        ${top.length?top.map(([nm,q],i)=>`<div class="lwRow">
-          <span class="rk ${i===0?'t':''}">${i+1}</span>
-          <span class="nm" title="${nm}">${nm}</span>
-          <span class="bb"><i style="width:${(q/mx*100).toFixed(0)}%"></i></span>
-          <span class="ct num">${nf(q)}</span>
-          <span class="sh num">${L.n?Math.round(q/L.n*100):0}%</span></div>`).join('')
-        :'<div class="lwSub">해당 기간 불량 없음</div>'}
-      </div>`}).join('')
-      :'<div class="note">선택한 기간에 데이터가 없습니다.</div>';
-  }
-  el('dLwSeg').addEventListener('click',e=>{const b=e.target.closest('button'); if(!b)return;
-    S.lp=b.dataset.v;
-    el('dLwSeg').querySelectorAll('button').forEach(x=>x.classList.toggle('on',x===b));
-    drawLW()});
-  drawLW();
-
-  /* ── 주차별 급상승 불량 분석 ── */
-  const weeks=[...new Set(mP.dates.map(wkLab))].sort();
-  if(!S.wk||!weeks.includes(S.wk)) S.wk=weeks.at(-1);
-  const wkInp=new Map(), wkDef=new Map(), moInp=new Map(), moDef=new Map(), wkEnd=new Map();
-  PQC.r.forEach(r=>{const ds=mP.dates[r[0]], w=wkLab(ds), mo=ds.slice(0,7);
-    wkInp.set(w,(wkInp.get(w)||0)+r[5]); moInp.set(mo,(moInp.get(mo)||0)+r[5]);
-    if(!wkEnd.get(w)||ds>wkEnd.get(w)) wkEnd.set(w,ds);
-    const d=r[7];
-    for(let j=0;j<d.length;j+=2){const nm=mP.defs[d[j]], q=d[j+1];
-      let a=wkDef.get(w); if(!a){a=new Map();wkDef.set(w,a)} a.set(nm,(a.get(nm)||0)+q);
-      let b=moDef.get(mo); if(!b){b=new Map();moDef.set(mo,b)} b.set(nm,(b.get(nm)||0)+q)}});
-  const wkRange=w=>{const d=new Date(wkEnd.get(w)+'T00:00:00');
-    const mon=new Date(d); mon.setDate(d.getDate()-((d.getDay()||7)-1));
-    const sun=new Date(mon); sun.setDate(mon.getDate()+6);
-    const f=x=>(x.getMonth()+1)+'/'+x.getDate(); return f(mon)+'~'+f(sun)};
-  el('dWkSel').innerHTML=[...weeks].reverse().map(w=>
-    `<option value="${w}" ${w===S.wk?'selected':''}>${w} (${wkRange(w)})</option>`).join('');
-  el('dWkSel').onchange=e=>{S.wk=e.target.value; drawWK()};
-
-  function drawWK(){
-    const wi=weeks.indexOf(S.wk), cw=S.wk, pw=wi>0?weeks[wi-1]:null;
-    const ci=wkInp.get(cw)||0, pi=pw?(wkInp.get(pw)||0):0;
-    const bm=wkEnd.get(cw).slice(0,7), by=+bm.slice(0,4), bmo=+bm.slice(5,7);
-    const pmKey=bmo===1?(by-1)+'-12':by+'-'+String(bmo-1).padStart(2,'0');
-    const pmi=moInp.get(pmKey)||0, pmMap=moDef.get(pmKey)||new Map();
-    const cMap=wkDef.get(cw)||new Map(), pMap=pw?(wkDef.get(pw)||new Map()):new Map();
-    const hw=weeks.slice(Math.max(0,wi-7),wi+1);
-    const names=new Set([...cMap.keys(),...pMap.keys()]);
-    const rows=[];
-    names.forEach(nm=>{
-      const cq=cMap.get(nm)||0, pq=pMap.get(nm)||0, mq=pmMap.get(nm)||0;
-      if(cq===0&&pq<3) return;
-      const cp=ci?ppm(cq,ci):0, pp2=pi?ppm(pq,pi):null, mp=pmi?ppm(mq,pmi):null;
-      const dW=(pp2!=null&&pp2>0)?(cp-pp2)/pp2*100:null, dM=(mp!=null&&mp>0)?(cp-mp)/mp*100:null;
-      const nW=(pi>0&&pq===0&&cq>0), nM=(pmi>0&&mq===0&&cq>0);
-      let jd='keep';
-      if(cq>=3&&cp>=5&&pq===0&&mq===0&&(pi>0||pmi>0)) jd='new';
-      else if(cq>=5&&cp>=10&&((dW!=null&&dW>=50)||(dM!=null&&dM>=50)||nW||nM)) jd='spike';
-      else if(cq>=3&&((dW!=null&&dW>=15)||(dM!=null&&dM>=15))) jd='up';
-      else if(dW!=null&&dW<=-30&&(dM==null||dM<=-30)&&pq>=5) jd='down';
-      rows.push({nm,cq,pq,mq,cp,pp2,mp,dW,dM,nW,nM,jd});
-    });
-    const RK={new:0,spike:0,up:1,keep:2,down:3};
-    rows.sort((a,b)=>(RK[a.jd]-RK[b.jd])||(b.cp-a.cp));
-    const spikes=rows.filter(r=>r.jd==='spike'), news=rows.filter(r=>r.jd==='new');
-    const JT={spike:['급상승','b'],new:['신규 발생','b'],up:['증가','w'],keep:['유지',''],down:['개선','g']};
-    const pctTx=d=>d>=300?`${(1+d/100).toFixed(1)}배`:`+${Math.round(d)}%`;
-    const why=r=>{
-      if(r.nW) return '전주 미발생';
-      if(r.dW!=null&&r.dW>=50) return '전주 대비 '+pctTx(r.dW);
-      if(r.nM) return '전월 미발생';
-      if(r.dM!=null&&r.dM>=50) return '전월 대비 '+pctTx(r.dM);
-      return ''};
-    const dTag=(d,isNew)=>{
-      if(isNew) return `<span class="dl bad">신규</span>`;
-      if(d==null) return `<span style="color:var(--text-3)">–</span>`;
-      if(d>=300) return `<span class="dl bad">▲ ${(1+d/100).toFixed(1)}배</span>`;
-      if(d>=1) return `<span class="dl bad">▲ ${Math.round(d)}%</span>`;
-      if(d>-1) return `<span style="color:var(--text-3);font-weight:700">±0%</span>`;
-      return `<span class="dl good">▼ ${Math.round(-d)}%</span>`};
-    const sm=[];
-    if(spikes.length) sm.push(`<div class="alert"><span class="i">▲</span><div><b>급상승 ${spikes.length}건</b> — ${
-      spikes.slice(0,3).map(r=>`<b>${r.nm}</b> (${why(r)}, ${nf(r.cq)}개)`).join(' · ')}${
-      spikes.length>3?` 외 ${spikes.length-3}건`:''}</div></div>`);
-    if(news.length) sm.push(`<div class="alert w"><span class="i">＋</span><div><b>신규 발생 ${news.length}건</b> — ${
-      news.slice(0,3).map(r=>`<b>${r.nm}</b> (${nf(r.cq)}개)`).join(' · ')}${
-      news.length>3?` 외 ${news.length-3}건`:''}</div></div>`);
-    if(!sm.length) sm.push(`<div class="alert g"><span class="i">✓</span><div>${cw} — 전주·전월 대비 급상승/신규 불량이 없습니다.</div></div>`);
-    const show=rows.slice(0,14);
-    el('dWK').innerHTML=`
-      ${sm.join('')}
-      <div style="overflow-x:auto"><table class="tbl">
-      <thead><tr><th class="l">불량유형</th><th class="l">구분</th><th class="l">최근 ${hw.length}주 추이</th>
-        <th>${cw} NG</th><th>PPM</th><th>전주 대비${pw?` (${pw.slice(3)})`:''}</th>
-        <th>전월 대비 (${+pmKey.slice(5,7)}월)</th><th class="l">판정</th></tr></thead>
-      <tbody>${show.map(r=>{
-        const heat=hw.map(w=>{const q=(wkDef.get(w)||new Map()).get(r.nm)||0, ii=wkInp.get(w)||0;
-          return {w,q,p:ii?ppm(q,ii):0}});
-        const mx=Math.max(...heat.map(h=>h.p),1);
-        const [jl,jc]=JT[r.jd];
-        return `<tr>
-          <td class="l" style="max-width:230px;overflow:hidden;text-overflow:ellipsis" title="${r.nm}"><b>${r.nm}</b></td>
-          <td class="l"><span class="tag ${catOfDef(r.nm)==='기능'?'i':''}">${catOfDef(r.nm)}</span></td>
-          <td class="l"><span class="hcells">${heat.map(h=>
-            `<span class="hc ${h.w===cw?'cur':''}" title="${h.w} · ${nf(h.q)}개 · ${nf(h.p)} PPM"${
-              h.q?` style="background:rgba(222,66,57,${(0.12+0.68*h.p/mx).toFixed(2)})"`:''}></span>`).join('')}</span></td>
-          <td class="num"><b>${nf(r.cq)}</b></td>
-          <td class="num">${nf(r.cp)}</td>
-          <td>${dTag(r.dW,r.nW)}</td>
-          <td>${dTag(r.dM,r.nM)}</td>
-          <td class="l"><span class="tag ${jc}">${jl}</span></td></tr>`}).join('')}</tbody></table></div>
-      ${rows.length>show.length?`<div class="note" style="margin-top:9px">표시 ${show.length}종 / 전체 ${rows.length}종 — 급상승·신규 우선, 이후 PPM 순 정렬</div>`:''}
-      <div class="note" style="margin-top:9px">판정 기준 — <b>급상승</b>: 전주 또는 전월 대비 +50% 이상 (5개·10PPM↑) ·
-        <b>신규</b>: 전주·전월 미발생 (3개·5PPM↑) · <b>증가</b>: +15% 이상 · <b>개선</b>: 전주 대비 −30% 이하 ·
-        PPM은 해당 기간 PQC 전체 투입수량 기준${ci<MINQ?' · <b style="color:var(--bad)">주의: 기준주 투입수량이 적어 변동이 과장될 수 있음</b>':''}</div>`;
-  }
-  drawWK();
 
   /* 흐름바 */
   el('dFlow').innerHTML=[
