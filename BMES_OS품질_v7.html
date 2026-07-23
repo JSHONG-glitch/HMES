@@ -339,6 +339,34 @@ margin-bottom:13px;display:grid;grid-template-columns:1.15fr 2fr;gap:26px;align-
 .h-cell .c-d{font-size:10.5px;color:#8D97AC;margin-top:4px}
 .h-cell .up{color:#FF8B84;font-weight:800}.h-cell .dn{color:#5FD9C2;font-weight:800}
 @media(max-width:1200px){.hero{grid-template-columns:1fr}.h-right{grid-template-columns:repeat(2,1fr)}}
+/* ═══ 종합: KPI 스트립 · 라인별 워스트5 · 주차별 급상승 ═══ */
+.kgrid{display:grid;grid-template-columns:repeat(6,1fr);gap:11px;margin-bottom:12px}
+@media(max-width:1420px){.kgrid{grid-template-columns:repeat(3,1fr)}}
+@media(max-width:820px){.kgrid{grid-template-columns:repeat(2,1fr)}}
+.kpi .kd{display:flex;gap:4px;flex-wrap:wrap;margin:1px 0 4px}
+.kpi .kd .dl{margin-right:0}
+.kpi.dark{background:linear-gradient(135deg,#0D1420,#1B2740);border-color:#0D1420;color:#fff}
+.kpi.dark .kl,.kpi.dark .kf,.kpi.dark .kv em{color:#8D97AC}
+.kpi.dark .kv .hi{color:#FF8B84}
+.lwGrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(228px,1fr));gap:10px}
+.lwCard{border:1px solid var(--line);border-radius:9px;padding:10px 11px;background:#FCFDFE;min-width:0}
+.lwCard.hot{border-color:#F0C9C6;background:linear-gradient(180deg,#FFFDFD,#FDF6F5)}
+.lwHead{display:flex;align-items:center;gap:7px}
+.lwHead b{font-size:12.5px;font-weight:800}
+.lwHead .tag{margin-left:auto;flex:none}
+.lwSub{font-size:10px;color:var(--text-3);margin:2px 0 7px}
+.lwRow{display:flex;align-items:center;gap:6px;padding:3px 0;font-size:11px}
+.lwRow .rk{width:15px;height:15px;flex:none;border-radius:4px;background:var(--canvas);color:var(--text-3);
+font-size:9px;font-weight:800;display:grid;place-items:center}
+.lwRow .rk.t{background:var(--bad);color:#fff}
+.lwRow .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
+.lwRow .bb{width:34px;height:4px;background:var(--line-2);border-radius:2px;overflow:hidden;flex:none}
+.lwRow .bb i{display:block;height:100%;background:var(--bad);border-radius:2px}
+.lwRow .ct{font-weight:800;flex:none;min-width:26px;text-align:right}
+.lwRow .sh{color:var(--text-3);width:30px;text-align:right;flex:none;font-size:10px}
+.hcells{display:inline-flex;gap:2px;vertical-align:middle}
+.hc{width:15px;height:15px;border-radius:4px;background:var(--line-2)}
+.hc.cur{box-shadow:0 0 0 1.5px var(--ink) inset}
 .card.imp{background:linear-gradient(180deg,#fff,#FBFCFE)}
 .bigline{padding:6px 0 12px;border-bottom:1px solid var(--line-2);margin-bottom:8px}
 .bigline b{font-size:13px;font-weight:700;color:var(--text-2);display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -3299,10 +3327,12 @@ function persistHR(){ idbSet('hr',HR); if(typeof scheduleShare==='function') sch
 async function restoreHR(){ const h=await idbGet('hr'); if(h) HR=h; }
 
 /* ═══════════ 품질 종합 ═══════════ */
+/* 종합 화면 상태 — 재렌더/데이터 갱신에도 유지 */
+const DS={bk:'M', lp:'w4', wk:null};
 function initDash(){
   const root=document.getElementById('DASH_ROOT');
   const mP=PQC.m, mI=IQC.m, mO=OQC.m;
-  const S={bk:'M', sm:false};
+  const S=DS;
   const bkOf=ds=> S.bk==='M'?ds.slice(0,7) : S.bk==='W'?wkLab(ds) : ds.slice(0,4);
   const g=(rows,dtOf,inOf,ngOf)=>{const m=new Map();
     rows.forEach(r=>{const k=bkOf(dtOf(r)); let a=m.get(k); if(!a){a={i:0,n:0};m.set(k,a)}
@@ -3320,10 +3350,32 @@ function initDash(){
   const tI=T(gI),tP=T(gP),tOB=T(gOB),tOS=T(gOS),tIN=T(gIN);
   const esc=tOB.p?tOS.p/tOB.p:0;
   const ser=m=>buckets.map(b=>{const a=m.get(b); return a&&a.i?Math.round(ppm(a.n,a.i)):null});
-  const last=a=>{const v=a.filter(x=>x!=null); return [v.at(-1)||0, v.at(-2)||0]};
-  const dlt=(c,p)=>p?((c-p)/p*100):0;
   const sP=ser(gP), sI=ser(gI), sOS=ser(gOS), sOB=ser(gOB);
-  const [pc,pp]=last(sP), [ic,ip]=last(sI), [oc,op]=last(sOS);
+
+  /* ── KPI: 주·월 시계열 → 전주/전월 대비 증감 ── */
+  const serBy=(rows,dtOf,inOf,ngOf,keyOf)=>{const m=new Map();
+    rows.forEach(r=>{const k=keyOf(dtOf(r)); let a=m.get(k); if(!a){a={i:0,n:0};m.set(k,a)}
+      a.i+=inOf(r); a.n+=ngOf(r)});
+    return [...m.entries()].filter(([,a])=>a.i>0).sort((a,b)=>a[0]<b[0]?-1:1)
+      .map(([k,a])=>({k,p:ppm(a.n,a.i)}))};
+  const dOf=arr=>{const c=arr.at(-1)||null,p=arr.at(-2)||null;
+    return {c,p,d:(c&&p&&p.p>0)?(c.p-p.p)/p.p*100:null}};
+  const wm=(rows,dtOf,inOf,ngOf)=>({
+    w:dOf(serBy(rows,dtOf,inOf,ngOf,wkLab)),
+    m:dOf(serBy(rows,dtOf,inOf,ngOf,ds=>ds.slice(0,7)))});
+  const dP=wm(PQC.r,r=>mP.dates[r[0]],r=>r[5],r=>r[6]);
+  const dI=wm(IQC.r,r=>mI.dates[r[0]],r=>r[6],r=>r[8]);
+  const dOBk=wm(oBJ,r=>mO.dates[r[0]],r=>r[5],r=>r[6]);
+  const dOSk=wm(oSEV,r=>mO.dates[r[0]],r=>r[5],r=>r[6]);
+  const dINk=wm(oINL,r=>mO.dates[r[0]],r=>r[5],r=>r[6]);
+  /* 불량률 지표: 상승=악화(빨강) / 하락=개선(초록) */
+  const chip=(lab,x)=>{
+    if(x.d==null) return `<span class="dl" style="color:var(--text-3);background:var(--canvas)">${lab} –</span>`;
+    const t=`${x.p.k}: ${nf(x.p.p)} → ${x.c.k}: ${nf(x.c.p)} PPM`;
+    if(x.d>=300) return `<span class="dl bad" title="${t}">${lab} ▲${(1+x.d/100).toFixed(1)}배</span>`;
+    if(x.d>=0)  return `<span class="dl bad" title="${t}">${lab} ▲${Math.abs(x.d).toFixed(0)}%</span>`;
+    return `<span class="dl good" title="${t}">${lab} ▼${Math.abs(x.d).toFixed(0)}%</span>`};
+  const kd=(a,b)=>`<div class="kd">${a}${b}</div>`;
 
   /* 공정별 */
   const gg=new Map();
@@ -3345,28 +3397,47 @@ function initDash(){
   PQC.r.forEach(r=>{const x=fvOf(r,mP.defs); FV.f+=x.f; FV.v+=x.v});
   const top3=defArr.slice(0,3).reduce((a,b)=>a+b.v,0);
 
-  const D=(v)=>v>=0?`<span class="up">▲ ${Math.abs(v).toFixed(1)}%</span>`:`<span class="dn">▼ ${Math.abs(v).toFixed(1)}%</span>`;
-
   root.innerHTML=`
-   <div class="hero">
-     <div class="h-left">
-       <div class="h-lb">삼성이 우리보다 더 잡아내는 배율</div>
-       <div class="h-big">${esc.toFixed(1)}<em>배</em></div>
-       <div class="h-sub">부전 출하검사 <b>${nf(tOB.p)}</b> PPM → 삼성 OFI <b class="hi">${nf(tOS.p)}</b> PPM</div>
-       <div class="h-bar"><i style="width:${Math.min(100/esc,100)}%"></i><span>우리가 잡는 몫</span></div>
-     </div>
-     <div class="h-right">
-       <div class="h-cell"><div class="c-l">공정 불량률</div>
-         <div class="c-v">${nf(tP.p)}<em>PPM</em></div><div class="c-d">${D(dlt(pc,pp))} 전월</div></div>
-       <div class="h-cell"><div class="c-l">입고 불량률</div>
-         <div class="c-v">${nf(tI.p)}<em>PPM</em></div><div class="c-d">${D(dlt(ic,ip))} 전월</div></div>
-       <div class="h-cell"><div class="c-l">삼성 인라인 검출</div>
-         <div class="c-v" style="color:#FF8B84">${(tIN.i?tIN.n/tIN.i*100:0).toFixed(2)}<em>%</em></div>
-         <div class="c-d">${nf(tIN.n)} / ${nf(tIN.i)} PC</div></div>
-       <div class="h-cell"><div class="c-l">외관 비중</div>
-         <div class="c-v">${(FV.v/(FV.f+FV.v)*100).toFixed(0)}<em>%</em></div>
-         <div class="c-d">기능 ${nf(ppm(FV.f,tP.i))} / 외관 ${nf(ppm(FV.v,tP.i))} PPM</div></div>
-     </div>
+   <div class="kgrid">
+     <div class="card kpi dark"><div class="kl">삼성 유출 배율 (OFI/부전)</div>
+       <div class="kv num"><span class="hi">${esc.toFixed(1)}</span><em>배</em></div>
+       <div class="kf num">부전 ${nf(tOB.p)} → 삼성 ${nf(tOS.p)} PPM</div></div>
+     <div class="card kpi"><div class="kl">공정 불량률 (PQC)</div>
+       <div class="kv num">${nf(tP.p)}<em>PPM</em></div>
+       ${kd(chip('전주',dP.w),chip('전월',dP.m))}
+       <div class="kf num">투입 ${kf(tP.i)} · NG ${kf(tP.n)}</div></div>
+     <div class="card kpi"><div class="kl">입고 불량률 (IQC)</div>
+       <div class="kv num">${nf(tI.p)}<em>PPM</em></div>
+       ${kd(chip('전주',dI.w),chip('전월',dI.m))}
+       <div class="kf num">검사 ${kf(tI.i)} · NG ${kf(tI.n)}</div></div>
+     <div class="card kpi"><div class="kl">출하 불량률 (부전 OQC)</div>
+       <div class="kv num">${nf(tOB.p)}<em>PPM</em></div>
+       ${kd(chip('전주',dOBk.w),chip('전월',dOBk.m))}
+       <div class="kf num">시료 ${kf(tOB.i)} · NG ${nf(tOB.n)}</div></div>
+     <div class="card kpi"><div class="kl">삼성 OFI 불량률</div>
+       <div class="kv num">${nf(tOS.p)}<em>PPM</em></div>
+       ${kd(chip('전주',dOSk.w),chip('전월',dOSk.m))}
+       <div class="kf num">시료 ${kf(tOS.i)} · NG ${nf(tOS.n)}</div></div>
+     <div class="card kpi"><div class="kl">삼성 인라인 검출</div>
+       <div class="kv num" style="color:var(--bad)">${(tIN.i?tIN.n/tIN.i*100:0).toFixed(2)}<em>%</em></div>
+       ${kd(chip('전주',dINk.w),chip('전월',dINk.m))}
+       <div class="kf num">${nf(tIN.n)} / ${nf(tIN.i)} PC · 외관비중 ${(FV.f+FV.v?FV.v/(FV.f+FV.v)*100:0).toFixed(0)}%</div></div>
+   </div>
+
+   <div class="card imp" style="margin-bottom:12px">
+     <div class="ch"><h2>라인별 워스트 5 불량</h2><span class="sub" id="dLwSub"></span>
+       <div class="r"><div class="seg" id="dLwSeg">
+         <button data-v="w1" ${S.lp==='w1'?'class="on"':''}>최근 1주</button>
+         <button data-v="w4" ${S.lp==='w4'?'class="on"':''}>최근 4주</button>
+         <button data-v="all" ${S.lp==='all'?'class="on"':''}>누적</button></div></div></div>
+     <div class="lwGrid" id="dLW"></div>
+   </div>
+
+   <div class="card imp" style="margin-bottom:12px">
+     <div class="ch"><h2>주차별 급상승 불량 분석</h2>
+       <span class="sub">기준주를 전주·전월과 비교해 갑자기 뜬 불량을 자동 판정</span>
+       <div class="r"><span class="sub">기준주</span><select id="dWkSel"></select></div></div>
+     <div id="dWK"></div>
    </div>
 
    <div class="grid g3">
@@ -3396,8 +3467,8 @@ function initDash(){
    <div class="grid g2">
      <div class="card"><div class="ch"><h2>검사 단계별 추이</h2>
        <span class="sub">입고 → 공정 → 출하(부전) → 출하(삼성)</span>
-       <div class="r"><div class="seg" id="dBk"><button data-v="W">주</button>
-         <button data-v="M" class="on">월</button><button data-v="Y">년</button></div></div></div>
+       <div class="r"><div class="seg" id="dBk"><button data-v="W" ${S.bk==='W'?'class="on"':''}>주</button>
+         <button data-v="M" ${S.bk==='M'?'class="on"':''}>월</button><button data-v="Y" ${S.bk==='Y'?'class="on"':''}>년</button></div></div></div>
        <div class="wrap" style="height:260px"><canvas id="chDashAll"></canvas></div></div>
      <div class="card"><div class="ch"><h2>공정별 추이</h2><span class="sub">PPM</span></div>
        <div class="wrap" style="height:260px"><canvas id="chDashGrp"></canvas></div></div>
@@ -3406,6 +3477,147 @@ function initDash(){
   const el=id=>document.getElementById(id);
   el('dBk').addEventListener('click',e=>{const b=e.target.closest('button'); if(!b)return;
     S.bk=b.dataset.v; initDash()});
+  document.getElementById('dsub').textContent=
+    `PQC ${mP.dates[0]} ~ ${mP.dates.at(-1)} · IQC ~${mI.dates.at(-1)} · OQC ~${mO.dates.at(-1)}`;
+
+  /* ── 라인별 워스트 5 ── */
+  const lastD=mP.dates.at(-1);
+  function drawLW(){
+    let ok, subTxt;
+    if(S.lp==='w1'){const w=wkLab(lastD); ok=ds=>wkLab(ds)===w; subTxt=`기준주 ${w}`}
+    else if(S.lp==='w4'){const f=new Date(lastD+'T00:00:00'); f.setDate(f.getDate()-27);
+      const fs=f.toISOString().slice(0,10); ok=ds=>ds>=fs; subTxt=`${fs} ~ ${lastD}`}
+    else{ok=()=>true; subTxt=`${mP.dates[0]} ~ ${lastD} 누적`}
+    el('dLwSub').textContent=subTxt+' · NG 수량 기준';
+    const m=new Map();
+    PQC.r.forEach(r=>{const ds=mP.dates[r[0]]; if(!ok(ds))return;
+      const k=mP.lines[r[2]]; let a=m.get(k); if(!a){a={i:0,n:0,d:new Map()};m.set(k,a)}
+      a.i+=r[5]; a.n+=r[6]; const d=r[7];
+      for(let j=0;j<d.length;j+=2){const nm=mP.defs[d[j]]; a.d.set(nm,(a.d.get(nm)||0)+d[j+1])}});
+    const arr=[...m.entries()].filter(([,a])=>a.i>0)
+      .map(([k,a])=>({k,...a,p:ppm(a.n,a.i)})).sort((a,b)=>b.p-a.p);
+    const ti=arr.reduce((s,x)=>s+x.i,0), tn=arr.reduce((s,x)=>s+x.n,0);
+    const tp=ppm(tn,ti);
+    el('dLW').innerHTML=arr.length?arr.map(L=>{
+      const top=[...L.d.entries()].sort((a,b)=>b[1]-a[1]).slice(0,5);
+      const mx=top.length?top[0][1]:1;
+      const sev=L.p>tp*1.3?'b':L.p>tp?'w':'g';
+      return `<div class="lwCard ${sev==='b'?'hot':''}">
+        <div class="lwHead"><b>${L.k}</b><span class="tag ${sev} num">${nf(L.p)} PPM</span></div>
+        <div class="lwSub num">투입 ${kf(L.i)} · NG ${nf(L.n)} · 전체 대비 ${tp>0?(L.p/tp).toFixed(1):'-'}배</div>
+        ${top.length?top.map(([nm,q],i)=>`<div class="lwRow">
+          <span class="rk ${i===0?'t':''}">${i+1}</span>
+          <span class="nm" title="${nm}">${nm}</span>
+          <span class="bb"><i style="width:${(q/mx*100).toFixed(0)}%"></i></span>
+          <span class="ct num">${nf(q)}</span>
+          <span class="sh num">${L.n?Math.round(q/L.n*100):0}%</span></div>`).join('')
+        :'<div class="lwSub">해당 기간 불량 없음</div>'}
+      </div>`}).join('')
+      :'<div class="note">선택한 기간에 데이터가 없습니다.</div>';
+  }
+  el('dLwSeg').addEventListener('click',e=>{const b=e.target.closest('button'); if(!b)return;
+    S.lp=b.dataset.v;
+    el('dLwSeg').querySelectorAll('button').forEach(x=>x.classList.toggle('on',x===b));
+    drawLW()});
+  drawLW();
+
+  /* ── 주차별 급상승 불량 분석 ── */
+  const weeks=[...new Set(mP.dates.map(wkLab))].sort();
+  if(!S.wk||!weeks.includes(S.wk)) S.wk=weeks.at(-1);
+  const wkInp=new Map(), wkDef=new Map(), moInp=new Map(), moDef=new Map(), wkEnd=new Map();
+  PQC.r.forEach(r=>{const ds=mP.dates[r[0]], w=wkLab(ds), mo=ds.slice(0,7);
+    wkInp.set(w,(wkInp.get(w)||0)+r[5]); moInp.set(mo,(moInp.get(mo)||0)+r[5]);
+    if(!wkEnd.get(w)||ds>wkEnd.get(w)) wkEnd.set(w,ds);
+    const d=r[7];
+    for(let j=0;j<d.length;j+=2){const nm=mP.defs[d[j]], q=d[j+1];
+      let a=wkDef.get(w); if(!a){a=new Map();wkDef.set(w,a)} a.set(nm,(a.get(nm)||0)+q);
+      let b=moDef.get(mo); if(!b){b=new Map();moDef.set(mo,b)} b.set(nm,(b.get(nm)||0)+q)}});
+  const wkRange=w=>{const d=new Date(wkEnd.get(w)+'T00:00:00');
+    const mon=new Date(d); mon.setDate(d.getDate()-((d.getDay()||7)-1));
+    const sun=new Date(mon); sun.setDate(mon.getDate()+6);
+    const f=x=>(x.getMonth()+1)+'/'+x.getDate(); return f(mon)+'~'+f(sun)};
+  el('dWkSel').innerHTML=[...weeks].reverse().map(w=>
+    `<option value="${w}" ${w===S.wk?'selected':''}>${w} (${wkRange(w)})</option>`).join('');
+  el('dWkSel').onchange=e=>{S.wk=e.target.value; drawWK()};
+
+  function drawWK(){
+    const wi=weeks.indexOf(S.wk), cw=S.wk, pw=wi>0?weeks[wi-1]:null;
+    const ci=wkInp.get(cw)||0, pi=pw?(wkInp.get(pw)||0):0;
+    const bm=wkEnd.get(cw).slice(0,7), by=+bm.slice(0,4), bmo=+bm.slice(5,7);
+    const pmKey=bmo===1?(by-1)+'-12':by+'-'+String(bmo-1).padStart(2,'0');
+    const pmi=moInp.get(pmKey)||0, pmMap=moDef.get(pmKey)||new Map();
+    const cMap=wkDef.get(cw)||new Map(), pMap=pw?(wkDef.get(pw)||new Map()):new Map();
+    const hw=weeks.slice(Math.max(0,wi-7),wi+1);
+    const names=new Set([...cMap.keys(),...pMap.keys()]);
+    const rows=[];
+    names.forEach(nm=>{
+      const cq=cMap.get(nm)||0, pq=pMap.get(nm)||0, mq=pmMap.get(nm)||0;
+      if(cq===0&&pq<3) return;
+      const cp=ci?ppm(cq,ci):0, pp2=pi?ppm(pq,pi):null, mp=pmi?ppm(mq,pmi):null;
+      const dW=(pp2!=null&&pp2>0)?(cp-pp2)/pp2*100:null, dM=(mp!=null&&mp>0)?(cp-mp)/mp*100:null;
+      const nW=(pi>0&&pq===0&&cq>0), nM=(pmi>0&&mq===0&&cq>0);
+      let jd='keep';
+      if(cq>=3&&cp>=5&&pq===0&&mq===0&&(pi>0||pmi>0)) jd='new';
+      else if(cq>=5&&cp>=10&&((dW!=null&&dW>=50)||(dM!=null&&dM>=50)||nW||nM)) jd='spike';
+      else if(cq>=3&&((dW!=null&&dW>=15)||(dM!=null&&dM>=15))) jd='up';
+      else if(dW!=null&&dW<=-30&&(dM==null||dM<=-30)&&pq>=5) jd='down';
+      rows.push({nm,cq,pq,mq,cp,pp2,mp,dW,dM,nW,nM,jd});
+    });
+    const RK={new:0,spike:0,up:1,keep:2,down:3};
+    rows.sort((a,b)=>(RK[a.jd]-RK[b.jd])||(b.cp-a.cp));
+    const spikes=rows.filter(r=>r.jd==='spike'), news=rows.filter(r=>r.jd==='new');
+    const JT={spike:['급상승','b'],new:['신규 발생','b'],up:['증가','w'],keep:['유지',''],down:['개선','g']};
+    const pctTx=d=>d>=300?`${(1+d/100).toFixed(1)}배`:`+${Math.round(d)}%`;
+    const why=r=>{
+      if(r.nW) return '전주 미발생';
+      if(r.dW!=null&&r.dW>=50) return '전주 대비 '+pctTx(r.dW);
+      if(r.nM) return '전월 미발생';
+      if(r.dM!=null&&r.dM>=50) return '전월 대비 '+pctTx(r.dM);
+      return ''};
+    const dTag=(d,isNew)=>{
+      if(isNew) return `<span class="dl bad">신규</span>`;
+      if(d==null) return `<span style="color:var(--text-3)">–</span>`;
+      if(d>=300) return `<span class="dl bad">▲ ${(1+d/100).toFixed(1)}배</span>`;
+      if(d>=1) return `<span class="dl bad">▲ ${Math.round(d)}%</span>`;
+      if(d>-1) return `<span style="color:var(--text-3);font-weight:700">±0%</span>`;
+      return `<span class="dl good">▼ ${Math.round(-d)}%</span>`};
+    const sm=[];
+    if(spikes.length) sm.push(`<div class="alert"><span class="i">▲</span><div><b>급상승 ${spikes.length}건</b> — ${
+      spikes.slice(0,3).map(r=>`<b>${r.nm}</b> (${why(r)}, ${nf(r.cq)}개)`).join(' · ')}${
+      spikes.length>3?` 외 ${spikes.length-3}건`:''}</div></div>`);
+    if(news.length) sm.push(`<div class="alert w"><span class="i">＋</span><div><b>신규 발생 ${news.length}건</b> — ${
+      news.slice(0,3).map(r=>`<b>${r.nm}</b> (${nf(r.cq)}개)`).join(' · ')}${
+      news.length>3?` 외 ${news.length-3}건`:''}</div></div>`);
+    if(!sm.length) sm.push(`<div class="alert g"><span class="i">✓</span><div>${cw} — 전주·전월 대비 급상승/신규 불량이 없습니다.</div></div>`);
+    const show=rows.slice(0,14);
+    el('dWK').innerHTML=`
+      ${sm.join('')}
+      <div style="overflow-x:auto"><table class="tbl">
+      <thead><tr><th class="l">불량유형</th><th class="l">구분</th><th class="l">최근 ${hw.length}주 추이</th>
+        <th>${cw} NG</th><th>PPM</th><th>전주 대비${pw?` (${pw.slice(3)})`:''}</th>
+        <th>전월 대비 (${+pmKey.slice(5,7)}월)</th><th class="l">판정</th></tr></thead>
+      <tbody>${show.map(r=>{
+        const heat=hw.map(w=>{const q=(wkDef.get(w)||new Map()).get(r.nm)||0, ii=wkInp.get(w)||0;
+          return {w,q,p:ii?ppm(q,ii):0}});
+        const mx=Math.max(...heat.map(h=>h.p),1);
+        const [jl,jc]=JT[r.jd];
+        return `<tr>
+          <td class="l" style="max-width:230px;overflow:hidden;text-overflow:ellipsis" title="${r.nm}"><b>${r.nm}</b></td>
+          <td class="l"><span class="tag ${catOfDef(r.nm)==='기능'?'i':''}">${catOfDef(r.nm)}</span></td>
+          <td class="l"><span class="hcells">${heat.map(h=>
+            `<span class="hc ${h.w===cw?'cur':''}" title="${h.w} · ${nf(h.q)}개 · ${nf(h.p)} PPM"${
+              h.q?` style="background:rgba(222,66,57,${(0.12+0.68*h.p/mx).toFixed(2)})"`:''}></span>`).join('')}</span></td>
+          <td class="num"><b>${nf(r.cq)}</b></td>
+          <td class="num">${nf(r.cp)}</td>
+          <td>${dTag(r.dW,r.nW)}</td>
+          <td>${dTag(r.dM,r.nM)}</td>
+          <td class="l"><span class="tag ${jc}">${jl}</span></td></tr>`}).join('')}</tbody></table></div>
+      ${rows.length>show.length?`<div class="note" style="margin-top:9px">표시 ${show.length}종 / 전체 ${rows.length}종 — 급상승·신규 우선, 이후 PPM 순 정렬</div>`:''}
+      <div class="note" style="margin-top:9px">판정 기준 — <b>급상승</b>: 전주 또는 전월 대비 +50% 이상 (5개·10PPM↑) ·
+        <b>신규</b>: 전주·전월 미발생 (3개·5PPM↑) · <b>증가</b>: +15% 이상 · <b>개선</b>: 전주 대비 −30% 이하 ·
+        PPM은 해당 기간 PQC 전체 투입수량 기준${ci<MINQ?' · <b style="color:var(--bad)">주의: 기준주 투입수량이 적어 변동이 과장될 수 있음</b>':''}</div>`;
+  }
+  drawWK();
 
   /* 흐름바 */
   el('dFlow').innerHTML=[
