@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pvf-phone-video-forensics"
+version = "1.0.0"
+description = "휴대폰(Android/iOS) 삭제 영상 포렌식: 휴지통·삭제 흔적 수집, SD카드/이미지 카빙, 보고서"
+readme = "README.md"
+requires-python = ">=3.9"
+license = {text = "MIT"}
+dependencies = []
+
+[project.optional-dependencies]
+verify = ["imageio-ffmpeg"]
+dev = ["pytest", "imageio-ffmpeg"]
+exe = ["pyinstaller"]
+
+[project.scripts]
+pvf = "pvf.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["pvf*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
